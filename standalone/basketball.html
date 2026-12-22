@@ -1,0 +1,810 @@
+<!doctype html>
+<!-- Basketball. LED Sports Games by Joshua Rosenfeld. Copyright (c) 2026 Joshua Rosenfeld.
+     Free for personal, noncommercial use only. Full terms: LICENSE.md -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="author" content="Joshua Rosenfeld"><meta name="copyright" content="Copyright (c) 2026 Joshua Rosenfeld">
+<title>Basketball · LED Sports Games by Joshua Rosenfeld</title>
+<style>
+/*! Simple controls. LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+ *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+ *  Personal, noncommercial use only. Keep this notice. Full terms: LICENSE.md */
+*{box-sizing:border-box}
+body{margin:0;background:#1b1719;color:#f5deb3;font:16px/1.4 system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+#game{max-width:640px;margin:0 auto;padding:12px}
+header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h1{font-size:22px;margin:0 auto 0 0}
+button{font:inherit;color:inherit;background:#33292c;border:1px solid #84513d;border-radius:8px;min-height:44px;padding:0 12px;touch-action:manipulation;cursor:pointer}
+button:active{background:#5b3a33}button[aria-pressed=true]{background:#84513d}
+button:focus-visible{outline:2px solid #ffce75;outline-offset:2px}
+canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-radius:8px}
+.say{min-height:28px;margin:0 0 10px;text-align:center;font-weight:700;color:#ffce75}
+.keys{display:flex;justify-content:space-between;align-items:center}
+.pad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,48px);gap:4px}
+.pad button{padding:0}.up{grid-area:1/2}.left{grid-area:2/1}.right{grid-area:2/3}.down{grid-area:3/2}
+.ab{display:flex;gap:10px}.ab button{width:76px;height:76px;border-radius:50%;padding:2px;line-height:1.1;font-size:13px}.ab b{display:block;font-size:22px}
+.how,footer{font-size:14px;color:#cdb692}a{color:#ffb27a}
+@media(orientation:landscape) and (max-height:520px){
+  #game{max-width:none;display:grid;grid-template-columns:170px 1fr 170px;gap:0 12px;align-items:center;padding:6px 12px}
+  header,.say,.how,footer{grid-column:1/-1}.keys{display:contents}.pad{grid-area:2/1}
+  canvas{grid-area:2/2;width:auto;height:calc(100vh - 100px);max-width:100%;margin:4px auto}.ab{grid-area:2/3;justify-self:end}
+}
+</style>
+</head>
+<body><main id="game"></main><script>
+/*! LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+ *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+ *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+ *  or competing products. Keep this notice. Full terms: LICENSE.md
+ */
+(() => {
+  // core/kit.js
+  /*! Shared rules helpers
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var credit = "Joshua Rosenfeld";
+  var clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  var chance = (s) => (s.rand ?? Math.random)();
+  var roll = (s, n) => Math.floor(chance(s) * n);
+  var frame = (id, mode, level, extra) => ({ id, mode, level, ball: 0, us: 0, them: 0, points: 0, begun: false, finish: false, win: false, message: "", good: null, next: null, score: 0, miss: 0, round: 0, streak: 0, phase: "ready", t: 0, cool: 0, ...extra });
+  function rest(s, message, good2, next) {
+    s.phase = "result";
+    s.t = 0;
+    s.message = message;
+    s.good = good2;
+    s.next = next;
+    s.round++;
+  }
+  function finish(s, win, message) {
+    s.finish = true;
+    s.win = win;
+    s.message = message;
+    s.score = s.us;
+    return win ? "touchdown" : "defeat";
+  }
+  var verdict = (s) => finish(s, s.us > s.them, s.us === s.them ? "Draw" : s.us > s.them ? "You win!" : "CPU wins");
+  function again(s, id, make2) {
+    if (id !== "a" || s.mode === "ranked") return;
+    const { rand } = s, level = Math.max(0, s.level + (s.win ? 1 : s.mode === "versus" && s.us < s.them ? -1 : 0));
+    Object.assign(s, make2(s.mode, level));
+    if (rand) s.rand = rand;
+    return "restart";
+  }
+  var heat = (s) => s.mode === "ranked" ? s.stage ?? 0 : s.mode === "versus" ? Math.min(8, s.level) + 1 : s.level;
+  var clockText = (ms) => {
+    const t = Math.ceil(Math.max(0, ms) / 1e3);
+    return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0");
+  };
+
+  // core/court.js
+  /*! Basketball and Soccer rules
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var plans = {
+    2: { D: 5, L: 7, home: [[0, 3], [2, 1], [2, 5]], wall: [[1, 3], [3, 1], [3, 5], [4, 3]], parts: 4, part: 4e4, drill: 45e3, shot: 14e3, lost: 4e3 },
+    3: { D: 9, L: 5, home: [[1, 2], [3, 0], [3, 4]], wall: [[3, 2], [5, 1], [5, 3], [7, 1], [7, 3]], parts: 2, part: 75e3, drill: 6e4, lost: 4e3 }
+  };
+  var tune = {
+    2: { pace: 345, step: 14, floor: 175, bold: 0.42, press: 0.62, wander: 0.3, calm: 0.02, mate: 520, think: 470, mates: 560, cpuBold: 0.1, stride: 75, slip: 0.34, hand: 0.3, want: 0.6, feed: 0.22, reach: 0.2, stun: 520 },
+    3: { pace: 440, step: 16, floor: 200, bold: 0.18, press: 0.45, wander: 0.3, calm: 0.02, mate: 430, think: 380, mates: 520, cpuBold: 0.12, stride: 75, slip: 0.4, keep: 520, dive: 170, quick: 12, feed: 0.2, reach: 0.3, stun: 480 }
+  };
+  var plan = (s) => plans[s.id];
+  var T = (s) => tune[s.id];
+  var deficit = (id, l) => id === 2 ? l < 2 ? 5 : l < 5 ? 6 : l < 9 ? 7 : 8 : l < 4 ? 0 : 1;
+  var make = (id) => (mode = "solo", level = 0) => {
+    const p = plans[id], down = mode === "solo" ? deficit(id, level) : 0;
+    const s = frame(id, mode, level, { us: 0, them: down, part: 1, stage: 0, goals: 0, time: mode === "versus" ? p.part : mode === "solo" ? p.drill : id === 2 ? 45e3 : 6e4, play: "dribble" });
+    if (mode === "solo") {
+      s.us = id === 2 ? 70 + level % 9 : 0;
+      s.them = s.us + down;
+    }
+    return line(s);
+  };
+  var basketball = make(2);
+  var soccer = make(3);
+  function line(s) {
+    const p = plan(s);
+    s.att = p.home.map((a) => [...a]);
+    s.def = p.wall.map((a) => [...a]);
+    s.h = 0;
+    s.me = 0;
+    s.play = "dribble";
+    s.t = 0;
+    s.cool = 0;
+    s.wait = 600;
+    s.roam = 500;
+    s.think = 700;
+    s.left = p.shot ?? 0;
+    s.keep = 2;
+    s.slide = 0;
+    s.air = null;
+    s.loose = null;
+    s.caught = 9e9;
+    s.phase = "ready";
+    s.swing = 0;
+    return s;
+  }
+  var pace = (s) => s.ball ? T(s).mates : Math.max(T(s).floor, T(s).pace - T(s).step * heat(s));
+  var gap = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
+  var on = (list, c, l) => list.findIndex((f) => f[0] === c && f[1] === l);
+  var inside = (s, c, l) => c >= 0 && c < plan(s).D && l >= 0 && l < plan(s).L;
+  var carrier = (s) => s.att[s.h];
+  function between(a, b) {
+    const n = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])), out = [];
+    for (let i = 1; i <= n; i++) out.push([Math.round(a[0] + (b[0] - a[0]) * i / n), Math.round(a[1] + (b[1] - a[1]) * i / n)]);
+    return out;
+  }
+  var open = (s, a, b) => !between(a, b).some(([c, l]) => on(s.def, c, l) >= 0);
+  var deep = ([c, l]) => Math.hypot(l - 3, 5 - c) >= 3.6;
+  function odds(s, at = carrier(s)) {
+    const d = Math.hypot(at[1] - 3, 5 - at[0]), reach = d < 1.5 ? 0.97 : d < 2.3 ? 0.84 : d < 3.2 ? 0.7 : d < 4.2 ? 0.52 : d < 5.3 ? 0.4 : 0.25;
+    let hands = 0;
+    for (const f of s.def) {
+      const g = gap(f, at);
+      if (g === 1) hands += f[0] > at[0] ? 1.35 : f[0] === at[0] ? 0.8 : 0.35;
+      else if (g === 2 && f[0] > at[0] && f[1] === at[1]) hands += 0.4;
+    }
+    return clamp(reach - T(s).hand * hands, 0.03, 0.97);
+  }
+  var mouth = (l) => clamp(l, 1, 3);
+  function clear(s, at = carrier(s)) {
+    const to = [plan(s).D, mouth(at[1])];
+    return s.keep !== to[1] && open(s, at, to);
+  }
+  var worth = (s, at) => s.id === 2 ? odds(s, at) * (deep(at) ? 1.4 : 1) : at[0] / 9 + (clear(s, at) ? 0.35 : 0) - (at[1] === 0 || at[1] === 4 ? 0.06 : 0);
+  function target(s) {
+    let best = -1, top = -9;
+    s.att.forEach((a, i) => {
+      if (i === s.h) return;
+      const v = worth(s, a) + (open(s, carrier(s), a) ? 1 : 0);
+      if (v > top) {
+        top = v;
+        best = i;
+      }
+    });
+    return best;
+  }
+  var good = (s) => s.id === 2 ? odds(s) >= 0.6 : clear(s) && carrier(s)[0] >= 4;
+  var solo = (s) => s.mode === "solo" && s.us > s.them;
+  function lose(s, message) {
+    const mine = !s.ball;
+    if (s.mode !== "versus") s.time = Math.max(0, s.time - plan(s).lost);
+    rest(s, message, !mine, "over");
+    return mine ? "tackle" : "first";
+  }
+  function scored(s, n, message) {
+    s[s.ball ? "them" : "us"] += n;
+    if (!s.ball && s.mode === "ranked") {
+      s.goals++;
+      s.points += (s.id === 2 ? 100 * n : 500) + (s.id === 2 ? 10 : 50) * s.stage;
+      s.time = Math.min(6e4, s.time + (s.id === 2 ? Math.max(3e3, 3e3 * n - 350 * s.stage) : Math.max(6e3, 17e3 - 1e3 * s.stage)));
+      s.stage = s.id === 2 ? Math.floor(s.goals / 2) : s.goals;
+    }
+    rest(s, message, !s.ball, "scored");
+    return s.ball ? "defeat" : n === 2 && s.id === 2 ? "first" : "touchdown";
+  }
+  function give(s, to) {
+    s.h = to;
+    s.play = "dribble";
+    s.air = null;
+    s.loose = null;
+    s.caught = 0;
+    s.think = Math.min(s.think, T(s).think);
+  }
+  function step(s, dc, dl) {
+    const me = carrier(s), c = me[0] + dc, l = me[1] + dl;
+    if (!inside(s, c, l)) return;
+    if (on(s.def, c, l) >= 0) return lose(s, s.id === 2 ? "Stolen!" : "Tackled!");
+    const i = on(s.att, c, l);
+    if (i >= 0) s.att[i] = [...me];
+    s.att[s.h] = [c, l];
+    return dc > 0 ? "step" : "dodge";
+  }
+  function pass(s) {
+    const to = target(s);
+    if (to < 0) return;
+    const path = between(carrier(s), s.att[to]);
+    s.play = "pass";
+    s.air = { path, to, t: 0, dur: (s.id === 2 ? 52 : 58) * path.length + 40, from: [...carrier(s)] };
+    return "dodge";
+  }
+  function shoot(s) {
+    const at = carrier(s);
+    s.play = "shot";
+    if (s.id === 2) s.air = { from: [...at], t: 0, dur: 560, ok: chance(s) < odds(s), worth: deep(at) ? 3 : 2 };
+    else {
+      const path = between(at, [9, mouth(at[1])]);
+      s.air = { from: [...at], path, t: 0, dur: 56 * path.length + 70, to: mouth(at[1]) };
+      s.slide = T(s).dive;
+    }
+    return s.id === 2 ? "boost" : "crack";
+  }
+  function spill(s, c, l) {
+    s.play = "loose";
+    s.air = null;
+    s.loose = [c, l];
+    const near = (list) => list.map((f, i) => [gap(f, s.loose), i]).sort((a, b) => a[0] - b[0])[0][1];
+    s.h = near(s.att);
+    s.me = s.ball ? near(s.def) : s.me;
+    s.wait = Math.max(s.wait, 240);
+    return grab(s);
+  }
+  function grab(s) {
+    const [c, l] = s.loose, a = on(s.att, c, l), d = on(s.def, c, l);
+    if (d >= 0) return lose(s, s.ball ? "Your ball!" : s.id === 2 ? "CPU rebound" : "Cleared away");
+    if (a >= 0) {
+      give(s, a);
+      if (s.id === 2) s.left = plan(s).shot;
+      return s.ball ? "move" : "first";
+    }
+  }
+  function fly(s, dt) {
+    const a = s.air;
+    a.t += dt;
+    if (a.path) {
+      const i = Math.min(a.path.length - 1, Math.floor((a.t - 40) / (a.dur - 40) * a.path.length));
+      if (i >= 0) {
+        const [c, l] = a.path[i], f = c < plan(s).D ? on(s.def, c, l) : -1;
+        if (f >= 0) return lose(s, s.play === "pass" ? "Picked off!" : "Blocked!");
+      }
+    }
+    if (a.t < a.dur) return;
+    if (s.play === "pass") {
+      give(s, a.to);
+      return "step";
+    }
+    if (s.id === 3) {
+      if (s.keep !== a.to) return scored(s, 1, "Goal!");
+      if (!s.ball && s.mode === "ranked") s.points += 50;
+      if (chance(s) < 0.4) return spill(s, 7 + roll(s, 2), roll(s, 5)) || "miss";
+      return lose(s, "Saved!");
+    }
+    if (a.ok) return scored(s, a.worth, a.worth === 3 ? "Three pointer!" : gap(a.from, [5, 3]) <= 2 ? "Slam dunk!" : "Swish!");
+    return spill(s, 3 + roll(s, 2), 1 + roll(s, 5)) || "miss";
+  }
+  function toward(s, i, to, lunge) {
+    const f = s.def[i], dc = Math.sign(to[0] - f[0]), dl = Math.sign(to[1] - f[1]), far = Math.abs(to[0] - f[0]) >= Math.abs(to[1] - f[1]);
+    for (const [a, b] of far ? [[dc, 0], [0, dl]] : [[0, dl], [dc, 0]]) {
+      if (!a && !b) continue;
+      const c = f[0] + a, l = f[1] + b;
+      if (!inside(s, c, l) || on(s.def, c, l) >= 0) continue;
+      const hit = on(s.att, c, l);
+      if (hit === s.h && s.play === "dribble") {
+        if (!lunge) continue;
+        s.def[i] = [c, l];
+        return lose(s, s.id === 2 ? "Stolen!" : "Tackled!");
+      }
+      if (hit >= 0) continue;
+      s.def[i] = [c, l];
+      return;
+    }
+  }
+  function guard(s) {
+    const spot = s.play === "loose" ? s.loose : carrier(s), k = T(s);
+    const order = s.def.map((f2, i2) => [gap(f2, spot) + (f2[0] < spot[0] ? 1.5 : 0), i2]).filter(([, i2]) => !(s.ball && i2 === s.me)).sort((a, b) => a[0] - b[0]);
+    if (s.play === "loose") {
+      toward(s, order[0][1], s.loose);
+      return grab(s);
+    }
+    const chase = chance(s) < k.press, i = chase ? order[0][1] : order[1 + roll(s, order.length - 1)][1], f = s.def[i];
+    if (chance(s) < Math.max(0.06, k.wander - k.calm * heat(s))) {
+      const [a, b] = [[1, 0], [-1, 0], [0, 1], [0, -1]][roll(s, 4)];
+      return toward(s, i, [f[0] + a, f[1] + b]);
+    }
+    if (chase) {
+      if (gap(f, spot) === 1) return chance(s) < (s.ball ? k.cpuBold : k.bold + 0.012 * heat(s)) ? toward(s, i, spot, true) : f[0] <= spot[0] ? toward(s, i, [spot[0] + 1, spot[1]]) : void 0;
+      return toward(s, i, [Math.min(plan(s).D - 1, spot[0] + 1), spot[1]]);
+    }
+    const mates = s.att.filter((_, j) => j !== s.h), man = mates[i % mates.length];
+    const post = i === s.def.length - 1 ? [plan(s).D - 1, clamp(spot[1], 1, plan(s).L - 2)] : [Math.min(plan(s).D - 1, man[0] + 1), man[1]];
+    return toward(s, i, post);
+  }
+  function drift(s) {
+    if (s.play === "loose") {
+      if (s.ball) {
+        const i2 = s.att.map((a3, i3) => [gap(a3, s.loose), i3]).sort((a3, b) => a3[0] - b[0])[0][1], a2 = s.att[i2], dc = Math.sign(s.loose[0] - a2[0]), dl = dc ? 0 : Math.sign(s.loose[1] - a2[1]);
+        if (on(s.def, a2[0] + dc, a2[1] + dl) < 0 && on(s.att, a2[0] + dc, a2[1] + dl) < 0) s.att[i2] = [a2[0] + dc, a2[1] + dl];
+        return grab(s);
+      }
+      return;
+    }
+    const i = s.att.map((_, j2) => j2).filter((j2) => j2 !== s.h && !(s.air && s.air.to === j2 && s.play === "pass"));
+    const j = i[roll(s, i.length)], a = s.att[j], ball = carrier(s);
+    const value = (c2, l2) => {
+      if (!inside(s, c2, l2) || on(s.def, c2, l2) >= 0 || s.att.some((b, n) => n !== j && b[0] === c2 && b[1] === l2)) return -9;
+      const near = Math.min(...s.def.map((f) => gap(f, [c2, l2]))), room = Math.min(...s.att.filter((_, n) => n !== j).map((b) => gap(b, [c2, l2])));
+      const ahead = s.id === 3 ? -Math.abs(c2 - Math.min(7, ball[0] + 2)) * 0.32 : -Math.abs(c2 - 3) * 0.12;
+      return Math.min(3, near) * 0.35 + Math.min(3, room) * 0.3 + ahead + (open(s, ball, [c2, l2]) ? 0.5 : 0) + chance(s) * 0.35;
+    };
+    const [, c, l] = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => [value(a[0] + x, a[1] + y), a[0] + x, a[1] + y]).sort((x, y) => y[0] - x[0])[0];
+    s.att[j] = [c, l];
+  }
+  function mind(s, dt) {
+    if ((s.slide -= dt) > 0) return;
+    const to = s.play === "shot" ? s.air.to : mouth(s.play === "loose" ? s.loose[1] : carrier(s)[1]);
+    s.slide += s.play === "shot" ? T(s).dive * 2 : Math.max(130, T(s).keep - T(s).quick * (s.ball ? 0 : heat(s)));
+    s.keep += Math.sign(to - s.keep);
+  }
+  function brain(s, slip) {
+    const at = carrier(s), k = T(s);
+    if (s.id === 2) {
+      const p = odds(s), late = s.left < 3e3 || s.time < 1500;
+      if (p >= (late ? 0.2 : k.want) || deep(at) && p >= 0.5) return ["shoot"];
+    } else if (at[0] >= 4 && clear(s) && (at[0] >= 6 || chance(s) < 0.35) || at[0] === 8 && chance(s) < 0.5) return ["shoot"];
+    const to = target(s), mate = s.att[to];
+    if (open(s, at, mate) && worth(s, mate) > worth(s, at) + k.feed + chance(s) * slip) return ["pass"];
+    const danger = (c, l) => s.def.reduce((n, f) => n + (gap(f, [c, l]) === 1 ? 0.3 : 0), 0);
+    const [, a, b] = [[1, 0, 0.12], [0, 1, 0], [0, -1, 0], [-1, 0, -0.2], [0, 0, -0.05]].map(([a2, b2, v]) => {
+      const c = at[0] + a2, l = at[1] + b2;
+      if (!inside(s, c, l) || on(s.def, c, l) >= 0) return [-9, a2, b2];
+      return [v + worth(s, [c, l]) - danger(c, l) + chance(s) * slip, a2, b2];
+    }).sort((x, y) => y[0] - x[0])[0];
+    return a || b ? ["step", a, b] : ["wait"];
+  }
+  var act = (s, [what, a, b]) => what === "shoot" ? shoot(s) : what === "pass" ? pass(s) : what === "step" ? step(s, a, b) : void 0;
+  function after(s) {
+    if (solo(s)) return finish(s, true, "You win!");
+    if (s.time <= 0) {
+      if (s.mode !== "versus") return finish(s, false, s.mode === "ranked" ? "Time's up" : "Out of time");
+      if (s.part === plan(s).parts) return verdict(s);
+      s.part++;
+      s.time = plan(s).part;
+      s.ball = s.part % 2 ? 0 : 1;
+    } else if (s.mode === "versus" && s.next !== "time") s.ball = 1 - s.ball;
+    line(s);
+    if (!(s.mode === "versus" && !s.ball && s.next === "time")) s.phase = "play";
+    s.next = null;
+    return "row";
+  }
+  var ways = (s) => s.id === 2 ? { up: [1, 0], down: [-1, 0], left: [0, -1], right: [0, 1] } : { right: [s.ball ? -1 : 1, 0], left: [s.ball ? 1 : -1, 0], up: [0, -1], down: [0, 1] };
+  function courtInput(s, id) {
+    if (s.finish) return again(s, id, make(s.id));
+    if (s.phase === "result") return id === "a" && s.t > 550 ? after(s) : void 0;
+    const way = ways(s)[id];
+    if (s.phase === "ready") {
+      s.begun = true;
+      s.phase = "play";
+      s.t = 0;
+      if (!way) return "snap";
+    }
+    if (s.ball) {
+      if (id === "a" || id === "b") {
+        const spot = s.play === "loose" ? s.loose : carrier(s), near = s.def.map((f2, i) => [gap(f2, spot), i]).sort((a, b) => a[0] - b[0]);
+        s.me = near[0][1] === s.me ? near[1][1] : near[0][1];
+        return "select";
+      }
+      if (!way || s.cool > 0) return;
+      const f = s.def[s.me], c = f[0] + way[0], l = f[1] + way[1];
+      if (!inside(s, c, l) || on(s.def, c, l) >= 0) return;
+      const hit = on(s.att, c, l);
+      if (hit >= 0 && !(hit === s.h && s.play === "dribble")) return;
+      if (hit >= 0 && chance(s) >= T(s).reach) {
+        s.cool = T(s).stun;
+        s.message = s.id === 2 ? "Reached and missed" : "Missed the tackle";
+        s.slip = s.cool;
+        return "miss";
+      }
+      s.def[s.me] = [c, l];
+      s.cool = T(s).stride;
+      if (hit >= 0) return lose(s, s.id === 2 ? "You stole it!" : "Great tackle!");
+      return s.play === "loose" && grab(s) || "dodge";
+    }
+    if (s.play === "loose") {
+      if (!way || s.cool > 0) return;
+      const a = s.att[s.h], c = a[0] + way[0], l = a[1] + way[1];
+      if (!inside(s, c, l) || on(s.def, c, l) >= 0) return;
+      const i = on(s.att, c, l);
+      if (i >= 0) s.att[i] = [...a];
+      s.att[s.h] = [c, l];
+      s.cool = T(s).stride;
+      return grab(s) || "dodge";
+    }
+    if (s.play !== "dribble") return;
+    if (id === "a") return shoot(s);
+    if (id === "b") return pass(s);
+    if (!way || s.cool > 0) return;
+    s.cool = T(s).stride;
+    return step(s, ...way);
+  }
+  function courtAdvance(s, dt) {
+    if (s.finish || s.phase === "ready") return;
+    s.t += dt;
+    if (s.phase === "result") return s.t >= (s.next === "scored" ? 1500 : 1050) ? after(s) : void 0;
+    s.cool = Math.max(0, s.cool - dt);
+    s.slip = Math.max(0, (s.slip ?? 0) - dt);
+    s.caught += dt;
+    s.time = Math.max(0, s.time - dt);
+    if (s.play !== "shot") s.left -= dt;
+    let cue;
+    if (s.air) {
+      cue = fly(s, dt);
+      if (s.phase !== "play") return cue;
+    }
+    if (s.id === 3) mind(s, dt);
+    if (!s.time && s.play !== "shot") {
+      rest(s, s.mode === "versus" ? s.part === plan(s).parts ? "Full time" : s.id === 2 ? "End of quarter" : "Half time" : "Time's up", null, "time");
+      return "tackle";
+    }
+    if (s.id === 2 && s.left <= 0 && s.play !== "loose" && s.play !== "shot") return lose(s, "Shot clock!");
+    if (!(s.id === 2 && s.play === "shot") && (s.wait -= dt) <= 0) {
+      s.wait += pace(s) * (s.play === "shot" ? 2 : 1) * (0.75 + 0.5 * chance(s));
+      cue = guard(s) || cue;
+      if (s.phase !== "play") return cue;
+    }
+    if ((s.roam -= dt) <= 0) {
+      s.roam += T(s).mate * (0.75 + 0.5 * chance(s));
+      cue = drift(s) || cue;
+      if (s.phase !== "play") return cue;
+    }
+    if (s.ball && s.play === "dribble" && (s.think -= dt) <= 0) {
+      s.think += Math.max(170, T(s).think - 10 * s.level) * (0.75 + 0.5 * chance(s));
+      cue = act(s, brain(s, T(s).slip)) || cue;
+    }
+    return cue;
+  }
+  function courtPrompt(s) {
+    const hoops = s.id === 2;
+    if (s.finish) return s.message;
+    if (s.phase === "result") return s.next === "time" ? s.mode === "versus" && s.part < plan(s).parts ? "Get ready" : "Final" : s.next === "scored" ? solo(s) ? "What a finish!" : s.ball ? "Your ball next" : "What a play!" : s.mode !== "versus" ? "Lost 4 seconds" : s.ball ? "Your ball next" : "CPU ball next";
+    if (s.phase === "ready" && !s.begun) return s.mode === "solo" ? s.them === s.us ? "Next goal wins it" : "Down by " + (s.them - s.us) + ". Win it" : s.mode === "ranked" ? "Score to add time" : "Your ball first";
+    if (s.play === "loose") return hoops ? "Rebound! Get to it" : "Loose ball! Get it";
+    if (s.ball) return s.slip > 0 ? s.message : hoops ? "Steal it or crowd it" : "Steer into the ball";
+    if (hoops && s.left < 4e3 && s.play === "dribble") return "Shot clock! Shoot";
+    return good(s) ? hoops ? "Open! Shoot" : "Open goal! Shoot" : hoops ? "Get open or pass" : "Dodge, pass, get past";
+  }
+
+  // games/basketball/rules.js
+  /*! Basketball rules
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+
+  // core/led.js
+  /*! LED glass: lamps, digits and labels
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var cream = "#f5deb3";
+  var bronze = "#a87955";
+  var rule = "#84513d";
+  var dim = "#59312a";
+  var amber = "#ffce75";
+  var night = "#140a0eee";
+  var ember = "#ff3925";
+  var STRIP = 28;
+  var bits = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111];
+  var two = (n) => String(n).padStart(2, "0");
+  function glass(canvas, h) {
+    const g = canvas.getContext("2d");
+    const w = 900;
+    if (canvas.width !== 1350 || canvas.height !== (h + STRIP) * 1.5) {
+      canvas.width = 1350;
+      canvas.height = (h + STRIP) * 1.5;
+    }
+    g.setTransform(1.5, 0, 0, 1.5, 0, 0);
+    const grad = g.createLinearGradient(0, 0, 110, h + STRIP);
+    grad.addColorStop(0, "#21191b");
+    grad.addColorStop(0.43, "#140a0e");
+    grad.addColorStop(1, "#10090b");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h + STRIP);
+    function box(x, y, w2, h2, color, r = 0) {
+      g.fillStyle = color;
+      if (!r) {
+        g.fillRect(x, y, w2, h2);
+        return;
+      }
+      g.beginPath();
+      g.roundRect(x, y, w2, h2, r);
+      g.fill();
+    }
+    function path(points, c = rule, width = 2, fill = false) {
+      g.beginPath();
+      for (let i = 0; i < points.length; i += 2) g.lineTo(points[i], points[i + 1]);
+      if (fill) {
+        g.fillStyle = c;
+        g.fill();
+      } else {
+        g.strokeStyle = c;
+        g.lineWidth = width;
+        g.stroke();
+      }
+    }
+    function label(text, x, y, size = 24, color = cream, weight = 700, limit = 900) {
+      g.font = weight + " " + size + 'px "Barlow Condensed", "Arial Narrow", sans-serif';
+      g.fillStyle = color;
+      g.textBaseline = "middle";
+      g.textAlign = "center";
+      g.fillText(String(text).toUpperCase(), x, y, limit);
+    }
+    function glow(on2, blur = 14) {
+      g.shadowColor = "#ff1300";
+      g.shadowBlur = on2 ? blur : 0;
+    }
+    function lamp(x, y, state = 1, width = 40, height = 11) {
+      glow(state, state === 2 ? 24 : 12);
+      box(x - width / 2, y - height / 2, width, height, state === 2 ? "#ff3121" : state ? ember : "#371419", height * 0.22);
+      if (state) {
+        box(x - width / 2 + 1.6, y - height * 0.32, width - 3.2, height * 0.64, state === 2 ? "#ffb090" : "#ff6346", 1.4);
+        glow(false);
+      }
+    }
+    function number(value, x, y, size = 1) {
+      const text = String(value), advance = (c) => c === ":" ? 14 : 35;
+      g.save();
+      g.translate(x, y);
+      g.scale(size, size);
+      g.translate(-Array.from(text).reduce((n, c) => n + advance(c), 0) / 2, -24);
+      for (const c of text) {
+        if (c === ":") {
+          lamp(7, 15, 1, 7, 7);
+          lamp(7, 34, 1, 7, 7);
+        } else {
+          const n = c === "-" ? 64 : bits[+c];
+          [[6, 0, 29, 0], [30, 1, 30, 23], [30, 25, 30, 47], [6, 48, 29, 48], [5, 25, 5, 47], [5, 1, 5, 23], [6, 24, 29, 24]].forEach(([x2, y2, a, b], i) => {
+            const active = n & 1 << i, l = a - x2 + b - y2;
+            g.save();
+            g.translate(x2, y2);
+            if (a === x2) g.rotate(Math.PI / 2);
+            glow(active, 11);
+            path([0.4, 0, 3.5, -3, l - 3.5, -3, l - 0.4, 0, l - 3.5, 3, 3.5, 3], active ? "#ff533b" : "#3c1519", 0, true);
+            g.restore();
+          });
+        }
+        g.translate(advance(c), 0);
+      }
+      g.restore();
+    }
+    function panel(x, y, w2, h2, c = rule, thick = 2, r = 9) {
+      g.beginPath();
+      g.roundRect(x, y, w2, h2, r);
+      g.lineWidth = thick;
+      g.strokeStyle = c;
+      g.stroke();
+    }
+    label("LED SPORTS GAMES BY " + credit, w / 2, h + STRIP / 2 + 1, 20, "#8f6a4f", 700);
+    return { g, box, path, label, glow, lamp, number, panel };
+  }
+  var fieldHeight = (c) => c.clientWidth ? Math.max(360, Math.round(900 * c.clientHeight / c.clientWidth) - STRIP) : 360;
+  function table(canvas, s, left, right) {
+    const H = fieldHeight(canvas), extra = H - 360, f = H / 360, k = Math.min(1.7, 1 + (f - 1) * 0.8), kit = glass(canvas, H);
+    const { label, number, panel } = kit;
+    for (const [x, list] of [[58, left], [842, right]]) list.forEach(([name, value], i) => {
+      const y = i ? 230 + extra : 36, text = String(value), wide = [...text].reduce((n, c) => n + (c === ":" ? 14 : 35), 0);
+      label(name, x, y, 32, cream, 700, 108);
+      number(text, x, y + (i ? 57 : 58), Math.min(1.2, 96 / wide));
+    });
+    panel(117, 8, 666, 344 + extra, bronze, 2, 10);
+    const brackets = (x, y, w = 34) => {
+      const h = 6.5 * k + 9;
+      for (const d of [-1, 1]) kit.path([x + d * (w - 9), y - h, x + d * w, y - h, x + d * w, y + h, x + d * (w - 9), y + h], amber, 4);
+    };
+    const ball = (x, y) => kit.lamp(x, y, 2, 23, 17 * k);
+    const say = (y = 180 * f) => {
+      if (s.phase === "result" || s.finish) {
+        kit.box(270, y - 28 * Math.min(1.4, f), 360, 56 * Math.min(1.4, f), night, 8);
+        label(s.message, 450, y, 44, amber, 800, 344);
+      }
+    };
+    return { ...kit, H, f, k, brackets, ball, say, beat: Math.floor(s.t / 130) };
+  }
+  var pair = (s) => s.mode === "ranked" ? [["SCORED", two(s.us)], ["LEVEL", Math.min(99, s.stage + 1)]] : [["YOU", s.us], ["CPU", s.them]];
+
+  // core/court-screen.js
+  /*! Basketball and Soccer on LED glass
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  function draw(canvas, s) {
+    const hoops = s.id === 2, { D, L } = plans[s.id];
+    const last = hoops ? ["SHOT", two(Math.max(0, Math.ceil(s.left / 1e3)))] : s.mode === "versus" ? ["HALF", s.part] : ["GOALS", s.mode === "ranked" ? s.goals : s.us];
+    const G = table(canvas, s, pair(s), [["TIME", clockText(s.time)], last]), { lamp, path, box, panel, label, f, k, beat } = G;
+    const at = hoops ? ([c, l]) => [450 + 86 * (l - 3), (318 - 55 * c) * f] : ([c, l]) => [s.ball ? 724 - 63 * c : 176 + 63 * c, (48 + 66 * l) * f];
+    const wide = hoops ? 58 : 40;
+    if (hoops) {
+      const y2 = 34 * f;
+      panel(385, 16 * f - 4, 130, 8, bronze, 2, 2);
+      path([425, y2, 475, y2, 465, y2 + 17 * f, 435, y2 + 17 * f, 425, y2], s.next === "scored" && s.phase === "result" && beat % 2 ? amber : "#ff8a5c", 4);
+      path([321, 40 * f, 321, (318 - 55 * 2 + 27) * f, 579, (318 - 55 * 2 + 27) * f, 579, 40 * f], rule, 3);
+      const arc = [];
+      for (let i = 0; i <= 20; i++) {
+        const a = Math.PI * i / 20;
+        arc.push(450 - 292 * Math.cos(a), 40 * f + 225 * f * Math.sin(a));
+      }
+      path(arc, dim, 3);
+    } else {
+      const x2 = s.ball ? 146 : 754, d = s.ball ? -1 : 1;
+      path([450, 10 * f, 450, 350 * f], dim, 2);
+      const ring = [];
+      for (let i = 0; i <= 24; i++) {
+        const a = Math.PI * 2 * i / 24;
+        ring.push(450 + 54 * Math.cos(a), 180 * f + 54 * Math.sin(a));
+      }
+      path(ring, dim, 2);
+      path([x2 - d * 4, 84 * f, x2 + d * 22, 84 * f, x2 + d * 22, 276 * f, x2 - d * 4, 276 * f], s.next === "scored" && s.phase === "result" && beat % 2 ? amber : bronze, 4);
+      for (let y2 = 100; y2 < 276; y2 += 22) path([x2, y2 * f, x2 + d * 22, y2 * f], dim, 2);
+      path([s.ball ? 130 : 770, 56 * f, s.ball ? 276 : 624, 56 * f, s.ball ? 276 : 624, 304 * f, s.ball ? 130 : 770, 304 * f], dim, 2);
+    }
+    for (let c = 0; c < D; c++) for (let l = 0; l < L; l++) lamp(...at([c, l]), 0, wide, 11 * k);
+    const mine = s.ball ? s.def : s.att, theirs = s.ball ? s.att : s.def, playing = s.phase !== "result", hold = s.play === "dribble";
+    for (const p of theirs) lamp(...at(p), 1, wide, 13 * k);
+    for (const p of mine) {
+      const [x2, y2] = at(p);
+      lamp(x2, y2, 1, wide, 13 * k);
+      box(x2 - wide * 0.36, y2 + 6.5 * k + 4, wide * 0.72, 4, amber, 1);
+    }
+    const you = s.ball ? s.def[s.me] : s.att[s.h], [x, y] = at(you);
+    lamp(x, y, 2, wide, 15 * k);
+    box(x - wide * 0.42, y + 7.5 * k + 4, wide * 0.84, 5, "#ffe9bd", 1);
+    if (s.ball && playing) G.brackets(x, y, wide / 2 + 13);
+    if (!s.ball && hold && playing && s.phase !== "ready") {
+      const t = target(s);
+      if (t >= 0) G.brackets(...at(s.att[t]), wide / 2 + 11);
+    }
+    if (!hoops) {
+      const [, gy] = at([0, s.keep]);
+      lamp(s.ball ? 146 : 754, gy, 1, 16, 30 * k);
+    }
+    if (s.air) {
+      const u = clamp(s.air.t / s.air.dur, 0, 1);
+      if (s.air.path) {
+        const p = s.air.path[Math.min(s.air.path.length - 1, Math.floor(u * s.air.path.length))];
+        G.ball(...p[0] >= D ? [s.ball ? 146 : 754, at([0, p[1]])[1]] : at(p));
+      } else {
+        const [a, b] = at(s.air.from), q = Math.round(u * 6) / 6;
+        G.ball(a + (450 - a) * q, b + (34 * f - b) * q - Math.sin(q * Math.PI) * 16 * f);
+      }
+    } else if (s.loose) {
+      if (beat % 3 < 2) G.ball(...at(s.loose));
+    } else if (playing) {
+      const [a, b] = at(s.att[s.h]);
+      if (!s.ball || beat % 2) G.ball(a + (s.ball && !hoops ? -1 : 1) * (wide / 2 + 12), b);
+    }
+    G.say();
+  }
+
+  // games/basketball/screen.js
+  /*! Basketball on LED glass
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+
+  // core/player.js
+  /*! Simple controls for every game
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var arrows = { up: "▲", left: "◀", right: "▶", down: "▼" };
+  var keyboard = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", a: "a", x: "a", Enter: "a", b: "b", z: "b" };
+  var modes = [["solo", "Solo"], ["versus", "VS CPU"], ["ranked", "Endless"]];
+  var cues = { step: [220], dodge: [262], move: [196], row: [330], snap: [330, 392], select: [392], restart: [330, 440], boost: [523, 659], crack: [880, 440], first: [523, 659, 784], touchdown: [523, 659, 784, 1047], defeat: [330, 262, 196], tackle: [147, 98], miss: [165, 131], back: [131], foul: [392, 330], out: [262, 196], flip: [440, 349] };
+  function play({ title, make: make2, input, advance, prompt, draw: draw2, goal, a, b, how }) {
+    const root = document.querySelector("#game");
+    root.innerHTML = `<header><h1>${title}</h1>${modes.map(([id, name]) => `<button data-mode="${id}">${name}</button>`).join("")}<button data-pause aria-pressed="false">Pause</button><button data-sound aria-pressed="true">Sound</button></header>
+    <canvas aria-label="${title}"></canvas><p class="say" role="status"></p>
+    <div class="keys"><div class="pad">${Object.entries(arrows).map(([k, s]) => `<button class="${k}" data-key="${k}" aria-label="${k}">${s}</button>`).join("")}</div>
+    <div class="ab"><button data-key="b"><b>B</b>${b}</button><button data-key="a"><b>A</b>${a}</button></div></div>
+    <p class="how">${goal} ${how} Keyboard: arrows, X for A, Z for B, P to pause.</p>
+    <footer>${title} by <a href="https://playmycrm.com" target="_blank" rel="noopener">${credit}</a>. © 2026 ${credit}. Personal, noncommercial use only.</footer>`;
+    console.info(title + " by " + credit + ". Personal, noncommercial use only. https://playmycrm.com");
+    const $ = (q) => root.querySelector(q), canvas = $("canvas"), say = $(".say");
+    let state, mode = "solo", paused = false, loud = true, audio;
+    const start = (m) => {
+      mode = m;
+      state = make2(m);
+      pause(false);
+      for (const e of root.querySelectorAll("[data-mode]")) e.setAttribute("aria-pressed", e.dataset.mode === m);
+    };
+    function pause(on2) {
+      paused = on2;
+      $("[data-pause]").setAttribute("aria-pressed", on2);
+    }
+    function beep(cue) {
+      if (!cue || !loud || !audio) return;
+      (cues[cue] ?? [262]).forEach((hz, i) => {
+        const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.08;
+        o.type = "square";
+        o.frequency.value = hz;
+        g.gain.setValueAtTime(0.05, t);
+        g.gain.exponentialRampToValueAtTime(5e-4, t + 0.09);
+        o.connect(g).connect(audio.destination);
+        o.start(t);
+        o.stop(t + 0.1);
+      });
+    }
+    function press(key) {
+      audio ??= new AudioContext();
+      audio.resume();
+      if (paused) {
+        pause(false);
+        return;
+      }
+      if (state.finish && mode === "ranked") {
+        if (key === "a") start(mode);
+        return;
+      }
+      beep(input(state, key));
+    }
+    root.addEventListener("pointerdown", (e) => {
+      const key = e.target.closest("[data-key]")?.dataset.key;
+      if (key) {
+        e.preventDefault();
+        press(key);
+      }
+    });
+    root.addEventListener("click", (e) => {
+      const t = e.target.closest("button");
+      if (!t) return;
+      if (t.dataset.key && !e.detail) press(t.dataset.key);
+      if (t.dataset.mode) start(t.dataset.mode);
+      if ("pause" in t.dataset) pause(!paused);
+      if ("sound" in t.dataset) {
+        loud = !loud;
+        t.setAttribute("aria-pressed", loud);
+      }
+    });
+    addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Enter" && e.target.closest?.("button,a")) return;
+      const key = keyboard[e.key] ?? keyboard[e.key.toLowerCase()];
+      if (key) {
+        e.preventDefault();
+        if (!e.repeat) press(key);
+      } else if (e.key.toLowerCase() === "p") pause(!paused);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) pause(true);
+    });
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(65, now - last);
+      last = now;
+      if (!paused) beep(advance(state, dt));
+      draw2(canvas, state);
+      const points = mode === "ranked" ? state.points.toLocaleString("en-US") + " points. " : "", text = paused ? "Paused" : points + (state.finish ? state.message + ". Press A" : prompt(state));
+      if (say.textContent !== text) say.textContent = text;
+      requestAnimationFrame(loop);
+    }
+    start("solo");
+    requestAnimationFrame(loop);
+  }
+
+  // games/basketball/game.js
+  /*! Basketball
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  play({
+    title: "Basketball",
+    make: basketball,
+    input: courtInput,
+    advance: courtAdvance,
+    prompt: courtPrompt,
+    draw,
+    goal: "Get open, shoot, and chase the rebound.",
+    a: "Shoot",
+    b: "Pass",
+    how: "Move with the arrows. On defense, step into the ball to steal it. A switches players."
+  });
+})();
+</script></body>
+</html>

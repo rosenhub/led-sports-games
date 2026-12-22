@@ -1,0 +1,23 @@
+/*! Simple controls. LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+ *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+ *  Personal, noncommercial use only. Keep this notice. Full terms: LICENSE.md */
+*{box-sizing:border-box}
+body{margin:0;background:#1b1719;color:#f5deb3;font:16px/1.4 system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+#game{max-width:640px;margin:0 auto;padding:12px}
+header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h1{font-size:22px;margin:0 auto 0 0}
+button{font:inherit;color:inherit;background:#33292c;border:1px solid #84513d;border-radius:8px;min-height:44px;padding:0 12px;touch-action:manipulation;cursor:pointer}
+button:active{background:#5b3a33}button[aria-pressed=true]{background:#84513d}
+button:focus-visible{outline:2px solid #ffce75;outline-offset:2px}
+canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-radius:8px}
+.say{min-height:28px;margin:0 0 10px;text-align:center;font-weight:700;color:#ffce75}
+.keys{display:flex;justify-content:space-between;align-items:center}
+.pad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,48px);gap:4px}
+.pad button{padding:0}.up{grid-area:1/2}.left{grid-area:2/1}.right{grid-area:2/3}.down{grid-area:3/2}
+.ab{display:flex;gap:10px}.ab button{width:76px;height:76px;border-radius:50%;padding:2px;line-height:1.1;font-size:13px}.ab b{display:block;font-size:22px}
+.how,footer{font-size:14px;color:#cdb692}a{color:#ffb27a}
+@media(orientation:landscape) and (max-height:520px){
+  #game{max-width:none;display:grid;grid-template-columns:170px 1fr 170px;gap:0 12px;align-items:center;padding:6px 12px}
+  header,.say,.how,footer{grid-column:1/-1}.keys{display:contents}.pad{grid-area:2/1}
+  canvas{grid-area:2/2;width:auto;height:calc(100vh - 100px);max-width:100%;margin:4px auto}.ab{grid-area:2/3;justify-self:end}
+}

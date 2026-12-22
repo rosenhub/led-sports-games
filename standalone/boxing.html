@@ -1,0 +1,705 @@
+<!doctype html>
+<!-- Boxing. LED Sports Games by Joshua Rosenfeld. Copyright (c) 2026 Joshua Rosenfeld.
+     Free for personal, noncommercial use only. Full terms: LICENSE.md -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="author" content="Joshua Rosenfeld"><meta name="copyright" content="Copyright (c) 2026 Joshua Rosenfeld">
+<title>Boxing · LED Sports Games by Joshua Rosenfeld</title>
+<style>
+/*! Simple controls. LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+ *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+ *  Personal, noncommercial use only. Keep this notice. Full terms: LICENSE.md */
+*{box-sizing:border-box}
+body{margin:0;background:#1b1719;color:#f5deb3;font:16px/1.4 system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+#game{max-width:640px;margin:0 auto;padding:12px}
+header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h1{font-size:22px;margin:0 auto 0 0}
+button{font:inherit;color:inherit;background:#33292c;border:1px solid #84513d;border-radius:8px;min-height:44px;padding:0 12px;touch-action:manipulation;cursor:pointer}
+button:active{background:#5b3a33}button[aria-pressed=true]{background:#84513d}
+button:focus-visible{outline:2px solid #ffce75;outline-offset:2px}
+canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-radius:8px}
+.say{min-height:28px;margin:0 0 10px;text-align:center;font-weight:700;color:#ffce75}
+.keys{display:flex;justify-content:space-between;align-items:center}
+.pad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,48px);gap:4px}
+.pad button{padding:0}.up{grid-area:1/2}.left{grid-area:2/1}.right{grid-area:2/3}.down{grid-area:3/2}
+.ab{display:flex;gap:10px}.ab button{width:76px;height:76px;border-radius:50%;padding:2px;line-height:1.1;font-size:13px}.ab b{display:block;font-size:22px}
+.how,footer{font-size:14px;color:#cdb692}a{color:#ffb27a}
+@media(orientation:landscape) and (max-height:520px){
+  #game{max-width:none;display:grid;grid-template-columns:170px 1fr 170px;gap:0 12px;align-items:center;padding:6px 12px}
+  header,.say,.how,footer{grid-column:1/-1}.keys{display:contents}.pad{grid-area:2/1}
+  canvas{grid-area:2/2;width:auto;height:calc(100vh - 100px);max-width:100%;margin:4px auto}.ab{grid-area:2/3;justify-self:end}
+}
+</style>
+</head>
+<body><main id="game"></main><script>
+/*! LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+ *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+ *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+ *  or competing products. Keep this notice. Full terms: LICENSE.md
+ */
+(() => {
+  // core/kit.js
+  /*! Shared rules helpers
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var credit = "Joshua Rosenfeld";
+  var chance = (s) => (s.rand ?? Math.random)();
+  var frame = (id, mode, level, extra) => ({ id, mode, level, ball: 0, us: 0, them: 0, points: 0, begun: false, finish: false, win: false, message: "", good: null, next: null, score: 0, miss: 0, round: 0, streak: 0, phase: "ready", t: 0, cool: 0, ...extra });
+  function rest(s, message, good, next) {
+    s.phase = "result";
+    s.t = 0;
+    s.message = message;
+    s.good = good;
+    s.next = next;
+    s.round++;
+  }
+  function finish(s, win, message) {
+    s.finish = true;
+    s.win = win;
+    s.message = message;
+    s.score = s.us;
+    return win ? "touchdown" : "defeat";
+  }
+  function again(s, id, make) {
+    if (id !== "a" || s.mode === "ranked") return;
+    const { rand } = s, level = Math.max(0, s.level + (s.win ? 1 : s.mode === "versus" && s.us < s.them ? -1 : 0));
+    Object.assign(s, make(s.mode, level));
+    if (rand) s.rand = rand;
+    return "restart";
+  }
+  var heat = (s) => s.mode === "ranked" ? s.stage ?? 0 : s.mode === "versus" ? Math.min(8, s.level) + 1 : s.level;
+  var clockText = (ms) => {
+    const t = Math.ceil(Math.max(0, ms) / 1e3);
+    return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0");
+  };
+
+  // games/boxing/rules.js
+  /*! Boxing rules
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var ROUNDS = 3;
+  var ROUND = 45e3;
+  var DRILL = 6e4;
+  var WIND = 8;
+  var DOWN = 5;
+  var tune = {
+    fly: 250,
+    back: 150,
+    open: 400,
+    whiff: 640,
+    combo: 1700,
+    habit: 0.5,
+    cover: 0.7,
+    answer: 0.75,
+    answerLoad: 0.62,
+    breath: 900,
+    climb: 1.5,
+    drag: 9e3,
+    match: 7,
+    lean: 380,
+    leanWait: 760,
+    load: 420,
+    loadStep: 26,
+    loadFloor: 110,
+    foeFly: 300,
+    foeFlyStep: 9,
+    foeFlyFloor: 140,
+    think: 1050,
+    thinkStep: 60,
+    thinkFloor: 330,
+    react: 130,
+    reads: 0.55,
+    readStep: 0.04,
+    shift: 950,
+    shiftStep: 35,
+    fooled: 0.7,
+    flurry: 0.14,
+    flurryStep: 0.05,
+    interrupt: 0.75
+  };
+  var fighter = () => ({ guard: 0, arm: null, stun: 0, hurt: 0, hurtT: 0, lean: 0, cool: 0, flash: 0 });
+  function boxing(mode = "solo", level = 0) {
+    const s = frame(6, mode, level, { part: 1, stage: 0, kos: 0, downs: [0, 0], land: [0, 0], time: mode === "versus" ? ROUND : mode === "solo" ? DRILL : 0, wind: WIND });
+    return line(s);
+  }
+  function line(s) {
+    s.you = fighter();
+    s.foe = fighter();
+    s.bout = 0;
+    s.breath = 0;
+    s.think = 1100;
+    s.load = null;
+    s.shift = 700;
+    s.last = 9e9;
+    s.habit = 0.5;
+    s.say = "";
+    s.sayT = 0;
+    s.chain = 0;
+    s.read = null;
+    s.phase = "ready";
+    s.t = 0;
+    return s;
+  }
+  var tough = (s) => s.mode === "ranked" ? s.kos * tune.climb + Math.floor((s.bout ?? 0) / tune.drag) : heat(s) + (s.mode === "versus" ? tune.match : 0);
+  var curve = (base, step, floor, s) => Math.max(floor, base - step * tough(s));
+  var need = (s) => s.mode === "versus" ? 6 : 6 + Math.min(5, Math.floor(tough(s) / 2));
+  var tell = (s, m) => {
+    s.say = m;
+    s.sayT = 900;
+  };
+  var openTo = (f, h) => f.stun > 0 || f.arm || f.guard !== h;
+  function knock(s, mine) {
+    s.downs[mine ? 1 : 0]++;
+    s.you.arm = s.foe.arm = null;
+    s.load = null;
+    if (mine) {
+      if (s.mode === "ranked") {
+        s.kos++;
+        s.stage = s.kos;
+        s.points += 500 + 100 * s.kos;
+        s.us++;
+      }
+      const over = s.mode !== "versus" || s.downs[1] === 3;
+      rest(s, s.mode === "solo" || over ? "Knockout!" : "Knockdown!", true, over ? "ko" : "up");
+      return "touchdown";
+    }
+    s.phase = "count";
+    s.t = 0;
+    s.rise = 0;
+    s.message = "You are down!";
+    s.good = false;
+    return "defeat";
+  }
+  var taps = (s) => 8 + 4 * s.downs[0];
+  function land(s, mine, h) {
+    const a = mine ? s.you : s.foe, b = mine ? s.foe : s.you;
+    a.arm = null;
+    a.cool = tune.back;
+    if (b.lean > 0) {
+      a.stun = tune.whiff;
+      if (!mine) {
+        tell(s, "He missed! Hit back");
+        if (s.mode === "ranked") s.points += 10;
+      }
+      return "dodge";
+    }
+    if (!openTo(b, h)) {
+      a.stun = mine ? tune.back + 120 : Math.max(260, tune.open - 14 * tough(s));
+      if (!mine) tell(s, "Blocked! Hit back");
+      else {
+        s.wind = Math.max(0, s.wind - 1);
+        if (!s.load && !b.arm && b.stun <= 0 && chance(s) < tune.answer + 0.03 * tough(s)) s.load = { h: 1 - a.guard, t: curve(tune.load, tune.loadStep, tune.loadFloor, s) * tune.answerLoad };
+      }
+      return "tackle";
+    }
+    const n = b.stun > 0 ? 2 : 1;
+    b.stun = 0;
+    b.hurt += n;
+    b.hurtT = tune.combo;
+    a.hurt = 0;
+    a.hurtT = 0;
+    b.flash = 220;
+    if (b.arm) {
+      b.arm = null;
+      b.cool = 200;
+    }
+    if (mine) {
+      s.land[0] += n;
+      if (s.mode !== "ranked") s.us += n;
+      else s.points += n > 1 ? 50 : 20;
+      if (s.load && chance(s) < tune.interrupt) {
+        s.load = null;
+        s.think = Math.max(s.think, 500);
+        tell(s, "Beat him to it!");
+      } else if (n > 1) tell(s, "Counter! Counts double");
+      if (chance(s) < tune.cover) s.shift = Math.min(s.shift, 140), s.cover = h;
+    } else {
+      s.land[1] += n;
+      if (s.mode !== "ranked") s.them += n;
+    }
+    if (b.hurt >= (mine ? need(s) : DOWN)) return knock(s, mine);
+    return mine ? "first" : "miss";
+  }
+  function punch(s, h) {
+    const y = s.you;
+    if (y.arm || y.cool > 0 || y.stun > 0 || y.lean > 0) return;
+    if (s.wind < 1) {
+      tell(s, "Out of breath. Wait");
+      return "back";
+    }
+    s.wind--;
+    s.breath = 0;
+    s.habit += (h - s.habit) * 0.3;
+    y.arm = { h, t: 0, dur: tune.fly };
+    s.last = 0;
+    s.read = chance(s) < tune.reads + tune.readStep * tough(s) ? tune.react * (0.7 + 0.7 * chance(s)) : null;
+    return "step";
+  }
+  function mind(s, dt) {
+    const f = s.foe;
+    if (s.read != null && s.you.arm && (s.read -= dt) <= 0) {
+      if (f.stun <= 0 && !f.arm) f.guard = s.you.arm.h;
+      s.read = null;
+    }
+    if (f.stun > 0 || f.arm) return;
+    if (s.load) {
+      if ((s.load.t -= dt) <= 0) {
+        f.arm = { h: s.load.h, t: 0, dur: curve(tune.foeFly, tune.foeFlyStep, tune.foeFlyFloor, s) };
+        s.load = null;
+        return "move";
+      }
+      return;
+    }
+    if ((s.shift -= dt) <= 0) {
+      f.guard = s.cover ?? (chance(s) < tune.habit ? chance(s) < s.habit ? 1 : 0 : 1 - f.guard);
+      s.cover = void 0;
+      s.shift = Math.max(420, tune.shift - tune.shiftStep * tough(s)) * (0.6 + 0.8 * chance(s));
+    }
+    if ((s.think -= dt) <= 0 && f.cool <= 0) {
+      const h = chance(s) < 0.72 ? 1 - s.you.guard : s.you.guard, more = s.chain < 2 && chance(s) < tune.flurry + tune.flurryStep * tough(s);
+      s.load = { h, t: curve(tune.load, tune.loadStep, tune.loadFloor, s) * (s.chain ? 0.65 : 1) };
+      s.chain = more ? s.chain + 1 : 0;
+      s.think = more ? 120 : Math.max(tune.thinkFloor, tune.think - tune.thinkStep * tough(s)) * (0.6 + 0.8 * chance(s));
+    }
+  }
+  function decide(s) {
+    const [a, b] = s.downs, mine = s.us + 5 * b, his = s.them + 5 * a;
+    return finish(s, mine > his, mine === his ? "Draw" : mine > his ? "You win on points" : "CPU wins on points");
+  }
+  function after(s) {
+    if (s.mode === "solo" && s.next === "ko") return finish(s, true, "Knockout!");
+    if (s.mode === "versus" && s.next === "ko") return finish(s, true, "You win by KO!");
+    if (s.next === "bell") {
+      if (s.mode === "solo") return finish(s, false, "Saved by the bell");
+      if (s.part === ROUNDS) return decide(s);
+      s.part++;
+      s.time = ROUND;
+      s.wind = WIND;
+      line(s);
+      return "row";
+    }
+    if (s.mode === "ranked") s.wind = WIND;
+    const { time } = s;
+    line(s);
+    s.time = time;
+    s.phase = "play";
+    s.next = null;
+    return "row";
+  }
+  function boxingInput(s, id) {
+    if (s.finish) return again(s, id, boxing);
+    if (s.phase === "result") return id === "a" && s.t > 650 ? after(s) : void 0;
+    if (s.phase === "count") {
+      if ((id === "a" || id === "b") && id !== s.lastTap) {
+        s.lastTap = id;
+        s.rise++;
+        return "step";
+      }
+      return;
+    }
+    if (s.phase === "ready") {
+      s.begun = true;
+      s.phase = "play";
+      s.t = 0;
+      return "snap";
+    }
+    const y = s.you;
+    if (id === "a") return punch(s, 0);
+    if (id === "b") return punch(s, 1);
+    if (id === "up" || id === "down") {
+      const h = id === "up" ? 0 : 1;
+      if (y.guard === h || y.stun > 0) return;
+      y.guard = h;
+      return "dodge";
+    }
+    if (id === "left") {
+      if (y.arm || y.leanWait > 0 || y.stun > 0) return;
+      y.lean = tune.lean;
+      y.leanWait = tune.leanWait;
+      return "move";
+    }
+    if (id === "right") {
+      if (y.arm || y.cool > 0 || y.stun > 0 || s.wind < 1) return;
+      y.cool = 170;
+      y.fake = 170;
+      s.wind -= 0.5;
+      if (!s.load && !s.foe.arm && chance(s) < tune.fooled) {
+        s.foe.guard = 1 - s.foe.guard;
+        s.shift = Math.max(s.shift, 520);
+      }
+      return "flip";
+    }
+  }
+  function boxingAdvance(s, dt) {
+    if (s.finish || s.phase === "ready") return;
+    s.t += dt;
+    if (s.phase === "play") s.bout = (s.bout ?? 0) + dt;
+    if (s.phase === "result") return s.t >= (s.next === "ko" ? 1800 : 1400) ? after(s) : void 0;
+    if (s.phase === "count") {
+      if (s.rise >= taps(s) && s.downs[0] < 3 && !(s.mode === "solo" && s.downs[0] > 1) && !(s.mode === "ranked" && s.downs[0] > 1)) {
+        const { time } = s;
+        line(s);
+        s.time = time;
+        s.wind = Math.max(4, s.wind);
+        s.phase = "play";
+        s.think = 900;
+        tell(s, "Back on your feet!");
+        return "first";
+      }
+      if (s.t >= (s.downs[0] >= 3 || s.mode !== "versus" && s.downs[0] > 1 ? 2200 : 6e3)) return finish(s, false, s.mode === "ranked" ? "Knocked out" : "CPU wins by KO");
+      return;
+    }
+    for (const f of [s.you, s.foe]) {
+      for (const k of ["stun", "lean", "cool", "flash"]) f[k] = Math.max(0, f[k] - dt);
+      if (f.hurtT > 0 && (f.hurtT -= dt) <= 0) f.hurt = 0;
+    }
+    s.you.leanWait = Math.max(0, (s.you.leanWait ?? 0) - dt);
+    s.you.fake = Math.max(0, (s.you.fake ?? 0) - dt);
+    s.sayT = Math.max(0, s.sayT - dt);
+    s.last += dt;
+    if (!s.you.arm && (s.breath += dt) >= tune.breath) {
+      s.breath = 0;
+      s.wind = Math.min(WIND, s.wind + 1);
+    }
+    let cue;
+    if (s.mode !== "ranked" && (s.time = Math.max(0, s.time - dt)) <= 0) {
+      s.you.arm = s.foe.arm = null;
+      rest(s, "Bell!", null, "bell");
+      return "tackle";
+    }
+    for (const [f, mine] of [[s.you, true], [s.foe, false]]) if (f.arm && (f.arm.t += dt) >= f.arm.dur) {
+      cue = land(s, mine, f.arm.h) || cue;
+      if (s.phase !== "play") return cue;
+    }
+    return mind(s, dt) || cue;
+  }
+  function boxingPrompt(s) {
+    if (s.finish) return s.message;
+    if (s.phase === "result") return s.next === "ko" ? s.mode === "ranked" ? "Next one is tougher" : "He stays down!" : s.next === "up" ? "He gets up" : s.mode === "versus" && s.part < ROUNDS ? "Round " + (s.part + 1) + " next" : "Time is up";
+    if (s.phase === "count") return s.downs[0] >= 3 || s.mode !== "versus" && s.downs[0] > 1 ? "You are out" : "Get up! Tap A, B, A, B";
+    if (!s.begun) return s.mode === "solo" ? "Drop him in 60 seconds" : s.mode === "ranked" ? "One get-up. Then out" : "Three rounds";
+    if (s.load || s.foe.arm) return (s.load ?? s.foe.arm).h ? "▼ Body punch! Block low" : "▲ Head punch! Block up";
+    if (s.sayT > 0) return s.say;
+    return s.foe.stun > 0 ? "He is open! Hit him" : s.wind < 1 ? "Out of breath. Wait" : s.foe.guard ? "Head is open. Press A" : "Body is open. Press B";
+  }
+
+  // core/led.js
+  /*! LED glass: lamps, digits and labels
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var cream = "#f5deb3";
+  var bronze = "#a87955";
+  var rule = "#84513d";
+  var dim = "#59312a";
+  var amber = "#ffce75";
+  var night = "#140a0eee";
+  var ember = "#ff3925";
+  var STRIP = 28;
+  var bits = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111];
+  function glass(canvas, h) {
+    const g = canvas.getContext("2d");
+    const w = 900;
+    if (canvas.width !== 1350 || canvas.height !== (h + STRIP) * 1.5) {
+      canvas.width = 1350;
+      canvas.height = (h + STRIP) * 1.5;
+    }
+    g.setTransform(1.5, 0, 0, 1.5, 0, 0);
+    const grad = g.createLinearGradient(0, 0, 110, h + STRIP);
+    grad.addColorStop(0, "#21191b");
+    grad.addColorStop(0.43, "#140a0e");
+    grad.addColorStop(1, "#10090b");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h + STRIP);
+    function box(x, y, w2, h2, color, r = 0) {
+      g.fillStyle = color;
+      if (!r) {
+        g.fillRect(x, y, w2, h2);
+        return;
+      }
+      g.beginPath();
+      g.roundRect(x, y, w2, h2, r);
+      g.fill();
+    }
+    function path(points, c = rule, width = 2, fill = false) {
+      g.beginPath();
+      for (let i = 0; i < points.length; i += 2) g.lineTo(points[i], points[i + 1]);
+      if (fill) {
+        g.fillStyle = c;
+        g.fill();
+      } else {
+        g.strokeStyle = c;
+        g.lineWidth = width;
+        g.stroke();
+      }
+    }
+    function label(text, x, y, size = 24, color = cream, weight = 700, limit = 900) {
+      g.font = weight + " " + size + 'px "Barlow Condensed", "Arial Narrow", sans-serif';
+      g.fillStyle = color;
+      g.textBaseline = "middle";
+      g.textAlign = "center";
+      g.fillText(String(text).toUpperCase(), x, y, limit);
+    }
+    function glow(on, blur = 14) {
+      g.shadowColor = "#ff1300";
+      g.shadowBlur = on ? blur : 0;
+    }
+    function lamp(x, y, state = 1, width = 40, height = 11) {
+      glow(state, state === 2 ? 24 : 12);
+      box(x - width / 2, y - height / 2, width, height, state === 2 ? "#ff3121" : state ? ember : "#371419", height * 0.22);
+      if (state) {
+        box(x - width / 2 + 1.6, y - height * 0.32, width - 3.2, height * 0.64, state === 2 ? "#ffb090" : "#ff6346", 1.4);
+        glow(false);
+      }
+    }
+    function number(value, x, y, size = 1) {
+      const text = String(value), advance = (c) => c === ":" ? 14 : 35;
+      g.save();
+      g.translate(x, y);
+      g.scale(size, size);
+      g.translate(-Array.from(text).reduce((n, c) => n + advance(c), 0) / 2, -24);
+      for (const c of text) {
+        if (c === ":") {
+          lamp(7, 15, 1, 7, 7);
+          lamp(7, 34, 1, 7, 7);
+        } else {
+          const n = c === "-" ? 64 : bits[+c];
+          [[6, 0, 29, 0], [30, 1, 30, 23], [30, 25, 30, 47], [6, 48, 29, 48], [5, 25, 5, 47], [5, 1, 5, 23], [6, 24, 29, 24]].forEach(([x2, y2, a, b], i) => {
+            const active = n & 1 << i, l = a - x2 + b - y2;
+            g.save();
+            g.translate(x2, y2);
+            if (a === x2) g.rotate(Math.PI / 2);
+            glow(active, 11);
+            path([0.4, 0, 3.5, -3, l - 3.5, -3, l - 0.4, 0, l - 3.5, 3, 3.5, 3], active ? "#ff533b" : "#3c1519", 0, true);
+            g.restore();
+          });
+        }
+        g.translate(advance(c), 0);
+      }
+      g.restore();
+    }
+    function panel(x, y, w2, h2, c = rule, thick = 2, r = 9) {
+      g.beginPath();
+      g.roundRect(x, y, w2, h2, r);
+      g.lineWidth = thick;
+      g.strokeStyle = c;
+      g.stroke();
+    }
+    label("LED SPORTS GAMES BY " + credit, w / 2, h + STRIP / 2 + 1, 20, "#8f6a4f", 700);
+    return { g, box, path, label, glow, lamp, number, panel };
+  }
+  var fieldHeight = (c) => c.clientWidth ? Math.max(360, Math.round(900 * c.clientHeight / c.clientWidth) - STRIP) : 360;
+  function table(canvas, s, left, right) {
+    const H = fieldHeight(canvas), extra = H - 360, f = H / 360, k = Math.min(1.7, 1 + (f - 1) * 0.8), kit = glass(canvas, H);
+    const { label, number, panel } = kit;
+    for (const [x, list] of [[58, left], [842, right]]) list.forEach(([name, value], i) => {
+      const y = i ? 230 + extra : 36, text = String(value), wide = [...text].reduce((n, c) => n + (c === ":" ? 14 : 35), 0);
+      label(name, x, y, 32, cream, 700, 108);
+      number(text, x, y + (i ? 57 : 58), Math.min(1.2, 96 / wide));
+    });
+    panel(117, 8, 666, 344 + extra, bronze, 2, 10);
+    const brackets = (x, y, w = 34) => {
+      const h = 6.5 * k + 9;
+      for (const d of [-1, 1]) kit.path([x + d * (w - 9), y - h, x + d * w, y - h, x + d * w, y + h, x + d * (w - 9), y + h], amber, 4);
+    };
+    const ball = (x, y) => kit.lamp(x, y, 2, 23, 17 * k);
+    const say = (y = 180 * f) => {
+      if (s.phase === "result" || s.finish) {
+        kit.box(270, y - 28 * Math.min(1.4, f), 360, 56 * Math.min(1.4, f), night, 8);
+        label(s.message, 450, y, 44, amber, 800, 344);
+      }
+    };
+    return { ...kit, H, f, k, brackets, ball, say, beat: Math.floor(s.t / 130) };
+  }
+
+  // games/boxing/screen.js
+  /*! Boxing on LED glass
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  function draw(canvas, s) {
+    const rk = s.mode === "ranked", G = table(canvas, s, rk ? [["KOs", s.kos], ["BOUT", s.kos + 1]] : [["YOU", s.us], ["CPU", s.them]], rk ? [["WIND", Math.floor(s.wind)], ["DOWNS", s.downs[0]]] : [["TIME", clockText(s.time)], ["WIND", Math.floor(s.wind)]]);
+    const { lamp, path, box, label, number, f, k, beat } = G, rows = [118, 196];
+    for (const y of [288, 302, 316]) path([124, y * f, 776, y * f], y === 288 ? rule : dim, 3);
+    const count = s.phase === "count", fallen = s.phase === "result" && /Knock/.test(s.message);
+    for (const [who, x0, d, down] of [[s.you, 262, 1, count], [s.foe, 638, -1, fallen]]) {
+      const mine = d > 0, x = x0 - (who.lean > 0 ? d * 46 : 0) - (who.flash > 0 ? d * 14 : 0), lit = mine ? 2 : 1, wob = who.stun > 0 && beat % 2 ? 8 : 0;
+      if (down) {
+        for (let i = 0; i < 5; i++) lamp(x0 - 70 + i * 36, 274 * f, i === (mine ? 0 : 4) ? lit : 1, 30, 14 * k);
+        continue;
+      }
+      lamp(x + wob, rows[0] * f, lit, 44, 24 * k);
+      for (const j of [0, 1]) lamp(x - d * 4, (162 + 34 * j) * f, 1, 64, 14 * k);
+      lamp(x - 22, 238 * f, 1, 22, 20 * k);
+      lamp(x + 22, 238 * f, 1, 22, 20 * k);
+      lamp(x - 24, 268 * f, 1, 30, 9 * k);
+      lamp(x + 24, 268 * f, 1, 30, 9 * k);
+      if (mine) box(x - 34, 282 * f, 68, 5, "#ffe9bd", 1);
+    }
+    for (const y of rows) for (let i = 0; i < 6; i++) lamp(335 + 46 * i, y * f, 0, 32, 12 * k);
+    const glove = (i, h, state) => lamp(335 + 46 * i, rows[h] * f, state, 36, 20 * k);
+    if (!count && !fallen) {
+      const arm = (a, step) => {
+        const n = Math.min(5, Math.floor(a.t / a.dur * 6));
+        for (let i = 0; i < n; i++) lamp(335 + 46 * (step > 0 ? i : 5 - i), rows[a.h] * f, 1, 32, 8 * k);
+        glove(step > 0 ? n : 5 - n, a.h, 2);
+      };
+      if (s.you.arm) arm(s.you.arm, 1);
+      else if (s.you.stun <= 0) glove(s.you.fake > 0 ? 1 : 0, s.you.guard, 2);
+      if (s.foe.arm) arm(s.foe.arm, -1);
+      else if (s.load) {
+        const y = rows[s.load.h] * f;
+        glove(5, s.load.h, beat % 2 ? 2 : 1);
+        G.brackets(565, y, 32);
+      } else if (s.foe.stun <= 0) glove(5, s.foe.guard, 1);
+    }
+    const bar = (x, name, n, of) => {
+      label(name, x, 36 * f, 30, cream, 700, 120);
+      for (let i = 0; i < of; i++) lamp(x + (i - (of - 1) / 2) * Math.min(28, 220 / of), 62 * f, i < n ? 1 : 0, Math.min(20, 150 / of), 14);
+    };
+    bar(258, "HITS ON YOU", s.you.hurt, DOWN);
+    bar(642, "HITS ON CPU", s.foe.hurt, need(s));
+    if (s.mode === "versus") label("ROUND " + s.part, 450, 36 * f, 30, amber, 700, 120);
+    if (count) {
+      number(Math.min(10, Math.floor(s.t / 600) + 1), 450, 140 * f, 1.7);
+      const n = taps(s);
+      for (let i = 0; i < 10; i++) lamp(450 + (i - 4.5) * 26, 216 * f, i < Math.round(s.rise / n * 10) ? 2 : 0, 20, 16);
+    }
+    if (!count) G.say(156 * f);
+  }
+
+  // core/player.js
+  /*! Simple controls for every game
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var arrows = { up: "▲", left: "◀", right: "▶", down: "▼" };
+  var keyboard = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", a: "a", x: "a", Enter: "a", b: "b", z: "b" };
+  var modes = [["solo", "Solo"], ["versus", "VS CPU"], ["ranked", "Endless"]];
+  var cues = { step: [220], dodge: [262], move: [196], row: [330], snap: [330, 392], select: [392], restart: [330, 440], boost: [523, 659], crack: [880, 440], first: [523, 659, 784], touchdown: [523, 659, 784, 1047], defeat: [330, 262, 196], tackle: [147, 98], miss: [165, 131], back: [131], foul: [392, 330], out: [262, 196], flip: [440, 349] };
+  function play({ title, make, input, advance, prompt, draw: draw2, goal, a, b, how }) {
+    const root = document.querySelector("#game");
+    root.innerHTML = `<header><h1>${title}</h1>${modes.map(([id, name]) => `<button data-mode="${id}">${name}</button>`).join("")}<button data-pause aria-pressed="false">Pause</button><button data-sound aria-pressed="true">Sound</button></header>
+    <canvas aria-label="${title}"></canvas><p class="say" role="status"></p>
+    <div class="keys"><div class="pad">${Object.entries(arrows).map(([k, s]) => `<button class="${k}" data-key="${k}" aria-label="${k}">${s}</button>`).join("")}</div>
+    <div class="ab"><button data-key="b"><b>B</b>${b}</button><button data-key="a"><b>A</b>${a}</button></div></div>
+    <p class="how">${goal} ${how} Keyboard: arrows, X for A, Z for B, P to pause.</p>
+    <footer>${title} by <a href="https://playmycrm.com" target="_blank" rel="noopener">${credit}</a>. © 2026 ${credit}. Personal, noncommercial use only.</footer>`;
+    console.info(title + " by " + credit + ". Personal, noncommercial use only. https://playmycrm.com");
+    const $ = (q) => root.querySelector(q), canvas = $("canvas"), say = $(".say");
+    let state, mode = "solo", paused = false, loud = true, audio;
+    const start = (m) => {
+      mode = m;
+      state = make(m);
+      pause(false);
+      for (const e of root.querySelectorAll("[data-mode]")) e.setAttribute("aria-pressed", e.dataset.mode === m);
+    };
+    function pause(on) {
+      paused = on;
+      $("[data-pause]").setAttribute("aria-pressed", on);
+    }
+    function beep(cue) {
+      if (!cue || !loud || !audio) return;
+      (cues[cue] ?? [262]).forEach((hz, i) => {
+        const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.08;
+        o.type = "square";
+        o.frequency.value = hz;
+        g.gain.setValueAtTime(0.05, t);
+        g.gain.exponentialRampToValueAtTime(5e-4, t + 0.09);
+        o.connect(g).connect(audio.destination);
+        o.start(t);
+        o.stop(t + 0.1);
+      });
+    }
+    function press(key) {
+      audio ??= new AudioContext();
+      audio.resume();
+      if (paused) {
+        pause(false);
+        return;
+      }
+      if (state.finish && mode === "ranked") {
+        if (key === "a") start(mode);
+        return;
+      }
+      beep(input(state, key));
+    }
+    root.addEventListener("pointerdown", (e) => {
+      const key = e.target.closest("[data-key]")?.dataset.key;
+      if (key) {
+        e.preventDefault();
+        press(key);
+      }
+    });
+    root.addEventListener("click", (e) => {
+      const t = e.target.closest("button");
+      if (!t) return;
+      if (t.dataset.key && !e.detail) press(t.dataset.key);
+      if (t.dataset.mode) start(t.dataset.mode);
+      if ("pause" in t.dataset) pause(!paused);
+      if ("sound" in t.dataset) {
+        loud = !loud;
+        t.setAttribute("aria-pressed", loud);
+      }
+    });
+    addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Enter" && e.target.closest?.("button,a")) return;
+      const key = keyboard[e.key] ?? keyboard[e.key.toLowerCase()];
+      if (key) {
+        e.preventDefault();
+        if (!e.repeat) press(key);
+      } else if (e.key.toLowerCase() === "p") pause(!paused);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) pause(true);
+    });
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(65, now - last);
+      last = now;
+      if (!paused) beep(advance(state, dt));
+      draw2(canvas, state);
+      const points = mode === "ranked" ? state.points.toLocaleString("en-US") + " points. " : "", text = paused ? "Paused" : points + (state.finish ? state.message + ". Press A" : prompt(state));
+      if (say.textContent !== text) say.textContent = text;
+      requestAnimationFrame(loop);
+    }
+    start("solo");
+    requestAnimationFrame(loop);
+  }
+
+  // games/boxing/game.js
+  /*! Boxing
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  play({
+    title: "Boxing",
+    make: boxing,
+    input: boxingInput,
+    advance: boxingAdvance,
+    prompt: boxingPrompt,
+    draw,
+    goal: "Hit where his glove is not. Block, then hit back for double.",
+    a: "High",
+    b: "Low",
+    how: "A punches high, B punches low. Up and down block. Left leans away, right fakes."
+  });
+})();
+</script></body>
+</html>

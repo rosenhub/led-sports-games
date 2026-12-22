@@ -1,0 +1,12 @@
+{
+  "name": "led-sports-games",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Eight LED handheld-style sports games by Joshua Rosenfeld. Personal, noncommercial use only.",
+  "author": "Joshua Rosenfeld (https://playmycrm.com)",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "homepage": "https://playmycrm.com",
+  "type": "module",
+  "scripts": {"test": "node test.js", "build": "node build.js"},
+  "devDependencies": {"esbuild": "^0.25.0"}
+}

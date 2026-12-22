@@ -1,0 +1,620 @@
+<!doctype html>
+<!-- Racing. LED Sports Games by Joshua Rosenfeld. Copyright (c) 2026 Joshua Rosenfeld.
+     Free for personal, noncommercial use only. Full terms: LICENSE.md -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="author" content="Joshua Rosenfeld"><meta name="copyright" content="Copyright (c) 2026 Joshua Rosenfeld">
+<title>Racing · LED Sports Games by Joshua Rosenfeld</title>
+<style>
+/*! Simple controls. LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+ *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+ *  Personal, noncommercial use only. Keep this notice. Full terms: LICENSE.md */
+*{box-sizing:border-box}
+body{margin:0;background:#1b1719;color:#f5deb3;font:16px/1.4 system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+#game{max-width:640px;margin:0 auto;padding:12px}
+header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h1{font-size:22px;margin:0 auto 0 0}
+button{font:inherit;color:inherit;background:#33292c;border:1px solid #84513d;border-radius:8px;min-height:44px;padding:0 12px;touch-action:manipulation;cursor:pointer}
+button:active{background:#5b3a33}button[aria-pressed=true]{background:#84513d}
+button:focus-visible{outline:2px solid #ffce75;outline-offset:2px}
+canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-radius:8px}
+.say{min-height:28px;margin:0 0 10px;text-align:center;font-weight:700;color:#ffce75}
+.keys{display:flex;justify-content:space-between;align-items:center}
+.pad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,48px);gap:4px}
+.pad button{padding:0}.up{grid-area:1/2}.left{grid-area:2/1}.right{grid-area:2/3}.down{grid-area:3/2}
+.ab{display:flex;gap:10px}.ab button{width:76px;height:76px;border-radius:50%;padding:2px;line-height:1.1;font-size:13px}.ab b{display:block;font-size:22px}
+.how,footer{font-size:14px;color:#cdb692}a{color:#ffb27a}
+@media(orientation:landscape) and (max-height:520px){
+  #game{max-width:none;display:grid;grid-template-columns:170px 1fr 170px;gap:0 12px;align-items:center;padding:6px 12px}
+  header,.say,.how,footer{grid-column:1/-1}.keys{display:contents}.pad{grid-area:2/1}
+  canvas{grid-area:2/2;width:auto;height:calc(100vh - 100px);max-width:100%;margin:4px auto}.ab{grid-area:2/3;justify-self:end}
+}
+</style>
+</head>
+<body><main id="game"></main><script>
+/*! LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+ *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+ *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+ *  or competing products. Keep this notice. Full terms: LICENSE.md
+ */
+(() => {
+  // core/kit.js
+  /*! Shared rules helpers
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var credit = "Joshua Rosenfeld";
+  var clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  var chance = (s) => (s.rand ?? Math.random)();
+  var roll = (s, n) => Math.floor(chance(s) * n);
+  var frame = (id, mode, level, extra) => ({ id, mode, level, ball: 0, us: 0, them: 0, points: 0, begun: false, finish: false, win: false, message: "", good: null, next: null, score: 0, miss: 0, round: 0, streak: 0, phase: "ready", t: 0, cool: 0, ...extra });
+  function rest(s, message, good, next) {
+    s.phase = "result";
+    s.t = 0;
+    s.message = message;
+    s.good = good;
+    s.next = next;
+    s.round++;
+  }
+  function finish(s, win, message) {
+    s.finish = true;
+    s.win = win;
+    s.message = message;
+    s.score = s.us;
+    return win ? "touchdown" : "defeat";
+  }
+  function again(s, id, make) {
+    if (id !== "a" || s.mode === "ranked") return;
+    const { rand } = s, level = Math.max(0, s.level + (s.win ? 1 : s.mode === "versus" && s.us < s.them ? -1 : 0));
+    Object.assign(s, make(s.mode, level));
+    if (rand) s.rand = rand;
+    return "restart";
+  }
+  var heat = (s) => s.mode === "ranked" ? s.stage ?? 0 : s.mode === "versus" ? Math.min(8, s.level) + 1 : s.level;
+  var clockText = (ms) => {
+    const t = Math.ceil(Math.max(0, ms) / 1e3);
+    return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0");
+  };
+
+  // games/racing/rules.js
+  /*! Racing rules
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var TRACK = 3;
+  var ROWS = 9;
+  var LAPS = 4;
+  var LAP = 100;
+  var tune = {
+    gears: [0, 4, 6.6, 9.6, 13],
+    rev: [0, 600, 800, 1e3, 1200],
+    heat: 0.018,
+    turbo: 1700,
+    turboPush: 1.4,
+    space: 5.8,
+    spaceStep: 0.13,
+    spaceFloor: 4,
+    two: 0.65,
+    twoStep: 0.04,
+    drift: 0.9,
+    swerve: 0,
+    swerveStep: 0.035,
+    close: 330,
+    lap: 15e3,
+    lapStep: 900,
+    lapFloor: 4500,
+    start: 26e3,
+    push: 2.6,
+    rival: 8.3,
+    rivalStep: 0.35,
+    rivalTop: 12.4
+  };
+  var limit = (l) => Math.max(41e3, 58e3 - 1800 * l);
+  function racing(mode = "solo", level = 0) {
+    const s = frame(7, mode, level, {
+      lane: 1,
+      gear: 1,
+      rev: 0,
+      dist: 0,
+      far: 0,
+      cars: [],
+      spawn: 9,
+      turbo: 0,
+      boost: 0,
+      stuck: null,
+      stage: 0,
+      passed: 0,
+      crashes: 0,
+      rival: 0,
+      rivalLane: 0,
+      rivalWait: 0,
+      sayT: 0,
+      say: "",
+      dodge: 9e9,
+      left: -1,
+      free: 1,
+      time: mode === "solo" ? limit(level) : mode === "ranked" ? tune.start : 0,
+      clock: 0
+    });
+    return s;
+  }
+  var lap = (s) => Math.min(s.mode === "ranked" ? 999 : LAPS, Math.floor(Math.max(0, s.far) / LAP) + 1);
+  var place = (s) => Math.min(3, s.mode === "ranked" ? Math.floor((lap(s) - 1) / 2) : lap(s) - 1);
+  var speed = (s) => s.stuck ? -tune.push : tune.gears[s.gear] * (0.82 + 0.18 * s.rev) * (s.boost > 0 ? tune.turboPush : 1) * (1 + tune.heat * Math.min(16, heat(s)));
+  var ready = (s) => s.gear < 4 && s.rev >= 0.75;
+  var tell = (s, m) => {
+    s.say = m;
+    s.sayT = 800;
+  };
+  function traffic(s) {
+    while (s.spawn < s.dist + ROWS + 3) {
+      const h = heat(s) + Math.max(0, lap(s) - 1) * 0.6, two = chance(s) < tune.two + tune.twoStep * h;
+      let free = roll(s, TRACK);
+      if (two && Math.abs(free - s.free) > 1) free = 1;
+      for (let l = 0; l < TRACK; l++) if (two ? l !== free : l === (free + 1) % TRACK) s.cars.push({ lane: l, at: s.spawn, swerve: !two && chance(s) < tune.swerve + tune.swerveStep * h ? s.spawn - 4.5 : null });
+      if (two) s.free = free;
+      s.spawn += Math.max(tune.spaceFloor, tune.space - tune.spaceStep * h) * (0.85 + 0.4 * chance(s));
+    }
+  }
+  var at = (s, l, near = 0.8) => s.cars.find((c) => c.lane === l && Math.abs(c.at - s.dist) < near);
+  function crash(s, car) {
+    s.stuck = car;
+    s.crashes++;
+    s.gear = 1;
+    s.rev = 0;
+    s.boost = 0;
+    s.turbo = 0;
+    tell(s, "Crash! Change lanes");
+    return "tackle";
+  }
+  function passing(s, c) {
+    c.done = true;
+    s.passed++;
+    if (s.mode === "ranked") s.points += 5 * s.gear;
+    if (Math.abs(c.lane - s.lane) === 1 && s.left === c.lane && s.dodge < tune.close * 2) {
+      s.turbo = Math.min(3, s.turbo + 1);
+      if (s.mode === "ranked") s.points += 25;
+      tell(s, s.turbo === 3 ? "Turbo ready! Press A" : "Close one! Turbo +1");
+      return "first";
+    }
+  }
+  function racingInput(s, id) {
+    if (s.finish) return again(s, id, racing);
+    if (s.phase === "result") return;
+    if (s.phase === "ready") {
+      s.begun = true;
+      s.phase = "play";
+      s.t = 0;
+      return "boost";
+    }
+    if (id === "left" || id === "right") {
+      const to = s.lane + (id === "left" ? -1 : 1);
+      if (to < 0 || to >= TRACK) return;
+      const hit = at(s, to);
+      if (hit && hit !== s.stuck) return s.stuck ? void 0 : "miss";
+      const c = s.cars.find((c2) => c2.lane === s.lane && !c2.done && c2.at > s.dist);
+      s.left = s.lane;
+      s.dodge = c && (c.at - s.dist) / Math.max(1, speed(s)) * 1e3 < tune.close * 1.6 ? 0 : 9e9;
+      if (s.stuck) {
+        s.stuck.done = true;
+        s.stuck = null;
+        s.gear = 1;
+        s.rev = 0.5;
+      }
+      s.lane = to;
+      return "dodge";
+    }
+    if (s.stuck) return;
+    if (id === "a") {
+      if (s.gear === 4 && s.turbo === 3 && s.boost <= 0) {
+        s.boost = tune.turbo;
+        s.turbo = 0;
+        return "boost";
+      }
+      if (s.gear === 4) return;
+      if (!ready(s)) {
+        s.rev = Math.max(0, s.rev - 0.35);
+        tell(s, "Too soon. Wait for revs");
+        return "back";
+      }
+      s.gear++;
+      s.rev = 0;
+      return "snap";
+    }
+    if (id === "b" && (s.gear > 1 || s.boost > 0)) {
+      s.boost = 0;
+      s.gear = Math.max(1, s.gear - 1);
+      s.rev = 0.75;
+      return "row";
+    }
+  }
+  function rival(s, dt) {
+    const h = s.level, gap = s.rival - s.dist;
+    const base = Math.min(tune.rivalTop, tune.rival + tune.rivalStep * h), v = s.rivalWait > 0 ? 0 : base * (gap > 12 ? 0.86 : gap < -12 ? 1.12 : 1);
+    s.rivalWait -= dt;
+    s.rival += v * dt / 1e3;
+    if ((s.rivalT = (s.rivalT ?? 0) + dt) > 1e3) {
+      s.rivalT -= 1e3;
+      if (chance(s) < 0.04) s.rivalWait = 900;
+      s.rivalLane = clamp(s.rivalLane + roll(s, 3) - 1, 0, 2);
+    }
+  }
+  function after(s) {
+    return finish(s, s.good, s.message);
+  }
+  function racingAdvance(s, dt) {
+    if (s.finish || s.phase === "ready") return;
+    s.t += dt;
+    if (s.phase === "result") return s.t >= 1200 ? after(s) : void 0;
+    s.clock += dt;
+    s.sayT = Math.max(0, s.sayT - dt);
+    s.dodge += dt;
+    s.boost = Math.max(0, s.boost - dt);
+    const was = lap(s);
+    let cue;
+    if (!s.stuck) s.rev = Math.min(1, s.rev + dt / tune.rev[s.gear]);
+    s.dist += speed(s) * dt / 1e3;
+    for (const c of s.cars) {
+      if (c === s.stuck) {
+        c.at = s.dist + 0.8;
+        continue;
+      }
+      c.at -= tune.drift * dt / 1e3;
+      if (c.swerve != null && s.dist > c.swerve - 1.8) c.blink = true;
+      if (c.swerve != null && s.dist > c.swerve) {
+        const to = c.lane === 1 ? roll(s, 2) * 2 : 1;
+        if (!s.cars.some((o) => o !== c && o.lane === to && Math.abs(o.at - c.at) < 2.2) && c.at - s.dist > 2.4) c.lane = to;
+        c.swerve = null;
+        c.blink = false;
+      }
+      if (c.done) continue;
+      if (!s.stuck && c.lane === s.lane && Math.abs(c.at - s.dist) < 0.8) cue = crash(s, c);
+      else if (c.at < s.dist - 0.8) cue = passing(s, c) || cue;
+    }
+    if (s.cars.length && s.cars[0].at < s.dist - 5) s.cars = s.cars.filter((c) => c.at > s.dist - 5);
+    s.far = Math.max(s.far, s.dist);
+    traffic(s);
+    if (s.mode === "versus") rival(s, dt);
+    else if ((s.time = Math.max(0, s.time - dt)) <= 0) {
+      rest(s, "Time's up", false, "over");
+      return "defeat";
+    }
+    if (lap(s) > was || s.mode !== "ranked" && s.far >= LAP * LAPS) {
+      if (s.mode === "ranked") {
+        s.stage = was;
+        s.us = was;
+        s.points += 200 + 20 * was;
+        s.time = Math.min(6e4, s.time + Math.max(tune.lapFloor, tune.lap - tune.lapStep * was));
+        tell(s, "Lap " + was + "! More time");
+        return "first";
+      }
+      s.us = was;
+      if (s.far >= LAP * LAPS) {
+        s.us = LAPS;
+        s.them = s.mode === "versus" ? Math.min(LAPS - 1, Math.floor(s.rival / LAP)) : 0;
+        rest(s, s.mode === "versus" ? "You win the race!" : "Checkered flag!", true, "over");
+        return "touchdown";
+      }
+      tell(s, was === LAPS - 1 ? "Last lap!" : "Lap " + (was + 1));
+      cue = "first";
+    }
+    if (s.mode === "versus" && s.rival >= LAP * LAPS) {
+      s.them = LAPS;
+      s.us = Math.min(LAPS - 1, Math.floor(s.far / LAP));
+      rest(s, "CPU wins the race", false, "over");
+      return "defeat";
+    }
+    return cue;
+  }
+  function racingPrompt(s) {
+    if (s.finish) return s.message;
+    if (s.phase === "result") return s.message;
+    if (!s.begun) return s.mode === "solo" ? "4 laps in " + Math.round(limit(s.level) / 1e3) + " seconds" : s.mode === "ranked" ? "Laps add time" : "First to finish 4 laps";
+    if (s.stuck) return "Crash! Change lanes";
+    if (s.sayT > 0) return s.say;
+    return ready(s) ? "Shift up! Press A" : s.gear === 4 && s.turbo === 3 ? "Turbo ready! Press A" : s.boost > 0 ? "Turbo!" : "Find the open lane";
+  }
+
+  // core/led.js
+  /*! LED glass: lamps, digits and labels
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var cream = "#f5deb3";
+  var bronze = "#a87955";
+  var rule = "#84513d";
+  var amber = "#ffce75";
+  var night = "#140a0eee";
+  var ember = "#ff3925";
+  var STRIP = 28;
+  var bits = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111];
+  function glass(canvas, h) {
+    const g = canvas.getContext("2d");
+    const w = 900;
+    if (canvas.width !== 1350 || canvas.height !== (h + STRIP) * 1.5) {
+      canvas.width = 1350;
+      canvas.height = (h + STRIP) * 1.5;
+    }
+    g.setTransform(1.5, 0, 0, 1.5, 0, 0);
+    const grad = g.createLinearGradient(0, 0, 110, h + STRIP);
+    grad.addColorStop(0, "#21191b");
+    grad.addColorStop(0.43, "#140a0e");
+    grad.addColorStop(1, "#10090b");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h + STRIP);
+    function box(x, y, w2, h2, color, r = 0) {
+      g.fillStyle = color;
+      if (!r) {
+        g.fillRect(x, y, w2, h2);
+        return;
+      }
+      g.beginPath();
+      g.roundRect(x, y, w2, h2, r);
+      g.fill();
+    }
+    function path(points, c = rule, width = 2, fill = false) {
+      g.beginPath();
+      for (let i = 0; i < points.length; i += 2) g.lineTo(points[i], points[i + 1]);
+      if (fill) {
+        g.fillStyle = c;
+        g.fill();
+      } else {
+        g.strokeStyle = c;
+        g.lineWidth = width;
+        g.stroke();
+      }
+    }
+    function label(text, x, y, size = 24, color = cream, weight = 700, limit2 = 900) {
+      g.font = weight + " " + size + 'px "Barlow Condensed", "Arial Narrow", sans-serif';
+      g.fillStyle = color;
+      g.textBaseline = "middle";
+      g.textAlign = "center";
+      g.fillText(String(text).toUpperCase(), x, y, limit2);
+    }
+    function glow(on, blur = 14) {
+      g.shadowColor = "#ff1300";
+      g.shadowBlur = on ? blur : 0;
+    }
+    function lamp(x, y, state = 1, width = 40, height = 11) {
+      glow(state, state === 2 ? 24 : 12);
+      box(x - width / 2, y - height / 2, width, height, state === 2 ? "#ff3121" : state ? ember : "#371419", height * 0.22);
+      if (state) {
+        box(x - width / 2 + 1.6, y - height * 0.32, width - 3.2, height * 0.64, state === 2 ? "#ffb090" : "#ff6346", 1.4);
+        glow(false);
+      }
+    }
+    function number(value, x, y, size = 1) {
+      const text = String(value), advance = (c) => c === ":" ? 14 : 35;
+      g.save();
+      g.translate(x, y);
+      g.scale(size, size);
+      g.translate(-Array.from(text).reduce((n, c) => n + advance(c), 0) / 2, -24);
+      for (const c of text) {
+        if (c === ":") {
+          lamp(7, 15, 1, 7, 7);
+          lamp(7, 34, 1, 7, 7);
+        } else {
+          const n = c === "-" ? 64 : bits[+c];
+          [[6, 0, 29, 0], [30, 1, 30, 23], [30, 25, 30, 47], [6, 48, 29, 48], [5, 25, 5, 47], [5, 1, 5, 23], [6, 24, 29, 24]].forEach(([x2, y2, a, b], i) => {
+            const active = n & 1 << i, l = a - x2 + b - y2;
+            g.save();
+            g.translate(x2, y2);
+            if (a === x2) g.rotate(Math.PI / 2);
+            glow(active, 11);
+            path([0.4, 0, 3.5, -3, l - 3.5, -3, l - 0.4, 0, l - 3.5, 3, 3.5, 3], active ? "#ff533b" : "#3c1519", 0, true);
+            g.restore();
+          });
+        }
+        g.translate(advance(c), 0);
+      }
+      g.restore();
+    }
+    function panel(x, y, w2, h2, c = rule, thick = 2, r = 9) {
+      g.beginPath();
+      g.roundRect(x, y, w2, h2, r);
+      g.lineWidth = thick;
+      g.strokeStyle = c;
+      g.stroke();
+    }
+    label("LED SPORTS GAMES BY " + credit, w / 2, h + STRIP / 2 + 1, 20, "#8f6a4f", 700);
+    return { g, box, path, label, glow, lamp, number, panel };
+  }
+  var fieldHeight = (c) => c.clientWidth ? Math.max(360, Math.round(900 * c.clientHeight / c.clientWidth) - STRIP) : 360;
+  function table(canvas, s, left, right) {
+    const H = fieldHeight(canvas), extra = H - 360, f = H / 360, k = Math.min(1.7, 1 + (f - 1) * 0.8), kit = glass(canvas, H);
+    const { label, number, panel } = kit;
+    for (const [x, list] of [[58, left], [842, right]]) list.forEach(([name, value], i) => {
+      const y = i ? 230 + extra : 36, text = String(value), wide = [...text].reduce((n, c) => n + (c === ":" ? 14 : 35), 0);
+      label(name, x, y, 32, cream, 700, 108);
+      number(text, x, y + (i ? 57 : 58), Math.min(1.2, 96 / wide));
+    });
+    panel(117, 8, 666, 344 + extra, bronze, 2, 10);
+    const brackets = (x, y, w = 34) => {
+      const h = 6.5 * k + 9;
+      for (const d of [-1, 1]) kit.path([x + d * (w - 9), y - h, x + d * w, y - h, x + d * w, y + h, x + d * (w - 9), y + h], amber, 4);
+    };
+    const ball = (x, y) => kit.lamp(x, y, 2, 23, 17 * k);
+    const say = (y = 180 * f) => {
+      if (s.phase === "result" || s.finish) {
+        kit.box(270, y - 28 * Math.min(1.4, f), 360, 56 * Math.min(1.4, f), night, 8);
+        label(s.message, 450, y, 44, amber, 800, 344);
+      }
+    };
+    return { ...kit, H, f, k, brackets, ball, say, beat: Math.floor(s.t / 130) };
+  }
+
+  // games/racing/screen.js
+  /*! Racing on LED glass
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  function draw(canvas, s) {
+    const rk = s.mode === "ranked", vs = s.mode === "versus";
+    const gap = Math.round(s.rival - s.dist);
+    const G = table(canvas, s, [["LAP", lap(s)], ["GEAR", s.gear]], [vs ? ["AHEAD", gap < 0 ? Math.min(99, -gap) : 0] : ["TIME", clockText(s.time)], vs ? ["BEHIND", gap > 0 ? Math.min(99, gap) : 0] : rk ? ["PASSED", Math.min(999, s.passed)] : ["CRASH", s.crashes]]);
+    const { lamp, path, box, label, f, k, beat } = G, X = (l) => 420 + 150 * (l - 1), Y = (r) => (326 - 36.5 * r) * f, here = place(s);
+    for (const x2 of [186, 654]) path([x2, 12 * f, x2, 348 * f], bronze, 5);
+    const slide = Math.floor(Math.max(0, s.dist) * 2) % 4;
+    for (const x2 of [345, 495]) for (let i = 0; i < 20; i++) if ((i + slide) % 4 < 2) box(x2 - 2, (14 + 17 * i) * f, 4, 13 * f, "#7a4938");
+    for (let l = 0; l < 3; l++) for (let r = 0; r < ROWS; r++) lamp(X(l), Y(r), 0, 74, 10 * k);
+    const row = (at2) => here + Math.round(at2 - s.dist);
+    if (vs) {
+      const r = row(s.rival);
+      if (r >= 0 && r < ROWS) {
+        lamp(X(s.rivalLane), Y(r), 1, 50, 16 * k);
+        label("CPU", X(s.rivalLane), Y(r) - 22, 28, amber, 800);
+      }
+    }
+    for (const c of s.cars) {
+      const r = row(c.at);
+      if (r < 0 || r >= ROWS) continue;
+      lamp(X(c.lane), Y(r), 1, 86, 15 * k);
+      if (c.blink && beat % 2) for (const d of [-1, 1]) lamp(X(c.lane) + d * 56, Y(r), 2, 14, 12 * k);
+    }
+    const x = X(s.lane), y = Y(here);
+    if (!s.stuck || beat % 2) lamp(x, y, 2, 90, 17 * k);
+    box(x - 32, y + 8.5 * k + 4, 64, 5, "#ffe9bd", 1);
+    if (s.boost > 0) for (const d of [-22, 22]) lamp(x + d, y + 15 * k + 6, 2, 16, 8);
+    label("REVS", 716, 32 * f, 28, ready(s) && beat % 2 ? amber : cream, 700, 100);
+    for (let i = 0; i < 8; i++) lamp(716, (228 - 23 * i) * f, s.rev * 8 >= i + 0.98 || i === 0 ? i > 5 ? 2 : 1 : 0, 54, 12 * k);
+    label("TURBO", 716, 268 * f, 28, s.turbo === 3 && beat % 2 ? amber : cream, 700, 100);
+    for (let i = 0; i < 3; i++) lamp(716 + (i - 1) * 32, 300 * f, s.turbo > i || s.boost > 0 ? 2 : 0, 24, 16);
+    if (s.phase === "result" || s.finish) {
+      box(230, 152 * f, 380, 56 * Math.min(1.4, f), night, 8);
+      label(s.message, 420, 152 * f + 28 * Math.min(1.4, f), 44, amber, 800, 364);
+    }
+  }
+
+  // core/player.js
+  /*! Simple controls for every game
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var arrows = { up: "▲", left: "◀", right: "▶", down: "▼" };
+  var keyboard = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", a: "a", x: "a", Enter: "a", b: "b", z: "b" };
+  var modes = [["solo", "Solo"], ["versus", "VS CPU"], ["ranked", "Endless"]];
+  var cues = { step: [220], dodge: [262], move: [196], row: [330], snap: [330, 392], select: [392], restart: [330, 440], boost: [523, 659], crack: [880, 440], first: [523, 659, 784], touchdown: [523, 659, 784, 1047], defeat: [330, 262, 196], tackle: [147, 98], miss: [165, 131], back: [131], foul: [392, 330], out: [262, 196], flip: [440, 349] };
+  function play({ title, make, input, advance, prompt, draw: draw2, goal, a, b, how }) {
+    const root = document.querySelector("#game");
+    root.innerHTML = `<header><h1>${title}</h1>${modes.map(([id, name]) => `<button data-mode="${id}">${name}</button>`).join("")}<button data-pause aria-pressed="false">Pause</button><button data-sound aria-pressed="true">Sound</button></header>
+    <canvas aria-label="${title}"></canvas><p class="say" role="status"></p>
+    <div class="keys"><div class="pad">${Object.entries(arrows).map(([k, s]) => `<button class="${k}" data-key="${k}" aria-label="${k}">${s}</button>`).join("")}</div>
+    <div class="ab"><button data-key="b"><b>B</b>${b}</button><button data-key="a"><b>A</b>${a}</button></div></div>
+    <p class="how">${goal} ${how} Keyboard: arrows, X for A, Z for B, P to pause.</p>
+    <footer>${title} by <a href="https://playmycrm.com" target="_blank" rel="noopener">${credit}</a>. © 2026 ${credit}. Personal, noncommercial use only.</footer>`;
+    console.info(title + " by " + credit + ". Personal, noncommercial use only. https://playmycrm.com");
+    const $ = (q) => root.querySelector(q), canvas = $("canvas"), say = $(".say");
+    let state, mode = "solo", paused = false, loud = true, audio;
+    const start = (m) => {
+      mode = m;
+      state = make(m);
+      pause(false);
+      for (const e of root.querySelectorAll("[data-mode]")) e.setAttribute("aria-pressed", e.dataset.mode === m);
+    };
+    function pause(on) {
+      paused = on;
+      $("[data-pause]").setAttribute("aria-pressed", on);
+    }
+    function beep(cue) {
+      if (!cue || !loud || !audio) return;
+      (cues[cue] ?? [262]).forEach((hz, i) => {
+        const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.08;
+        o.type = "square";
+        o.frequency.value = hz;
+        g.gain.setValueAtTime(0.05, t);
+        g.gain.exponentialRampToValueAtTime(5e-4, t + 0.09);
+        o.connect(g).connect(audio.destination);
+        o.start(t);
+        o.stop(t + 0.1);
+      });
+    }
+    function press(key) {
+      audio ??= new AudioContext();
+      audio.resume();
+      if (paused) {
+        pause(false);
+        return;
+      }
+      if (state.finish && mode === "ranked") {
+        if (key === "a") start(mode);
+        return;
+      }
+      beep(input(state, key));
+    }
+    root.addEventListener("pointerdown", (e) => {
+      const key = e.target.closest("[data-key]")?.dataset.key;
+      if (key) {
+        e.preventDefault();
+        press(key);
+      }
+    });
+    root.addEventListener("click", (e) => {
+      const t = e.target.closest("button");
+      if (!t) return;
+      if (t.dataset.key && !e.detail) press(t.dataset.key);
+      if (t.dataset.mode) start(t.dataset.mode);
+      if ("pause" in t.dataset) pause(!paused);
+      if ("sound" in t.dataset) {
+        loud = !loud;
+        t.setAttribute("aria-pressed", loud);
+      }
+    });
+    addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Enter" && e.target.closest?.("button,a")) return;
+      const key = keyboard[e.key] ?? keyboard[e.key.toLowerCase()];
+      if (key) {
+        e.preventDefault();
+        if (!e.repeat) press(key);
+      } else if (e.key.toLowerCase() === "p") pause(!paused);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) pause(true);
+    });
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(65, now - last);
+      last = now;
+      if (!paused) beep(advance(state, dt));
+      draw2(canvas, state);
+      const points = mode === "ranked" ? state.points.toLocaleString("en-US") + " points. " : "", text = paused ? "Paused" : points + (state.finish ? state.message + ". Press A" : prompt(state));
+      if (say.textContent !== text) say.textContent = text;
+      requestAnimationFrame(loop);
+    }
+    start("solo");
+    requestAnimationFrame(loop);
+  }
+
+  // games/racing/game.js
+  /*! Racing
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  play({
+    title: "Racing",
+    make: racing,
+    input: racingInput,
+    advance: racingAdvance,
+    prompt: racingPrompt,
+    draw,
+    goal: "Four laps through traffic. Shift when the revs are high.",
+    a: "Shift",
+    b: "Brake",
+    how: "Left and right change lanes. Three close dodges earn turbo."
+  });
+})();
+</script></body>
+</html>

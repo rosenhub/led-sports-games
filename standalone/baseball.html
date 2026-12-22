@@ -1,0 +1,831 @@
+<!doctype html>
+<!-- Baseball. LED Sports Games by Joshua Rosenfeld. Copyright (c) 2026 Joshua Rosenfeld.
+     Free for personal, noncommercial use only. Full terms: LICENSE.md -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="author" content="Joshua Rosenfeld"><meta name="copyright" content="Copyright (c) 2026 Joshua Rosenfeld">
+<title>Baseball · LED Sports Games by Joshua Rosenfeld</title>
+<style>
+/*! Simple controls. LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+ *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+ *  Personal, noncommercial use only. Keep this notice. Full terms: LICENSE.md */
+*{box-sizing:border-box}
+body{margin:0;background:#1b1719;color:#f5deb3;font:16px/1.4 system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+#game{max-width:640px;margin:0 auto;padding:12px}
+header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h1{font-size:22px;margin:0 auto 0 0}
+button{font:inherit;color:inherit;background:#33292c;border:1px solid #84513d;border-radius:8px;min-height:44px;padding:0 12px;touch-action:manipulation;cursor:pointer}
+button:active{background:#5b3a33}button[aria-pressed=true]{background:#84513d}
+button:focus-visible{outline:2px solid #ffce75;outline-offset:2px}
+canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-radius:8px}
+.say{min-height:28px;margin:0 0 10px;text-align:center;font-weight:700;color:#ffce75}
+.keys{display:flex;justify-content:space-between;align-items:center}
+.pad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,48px);gap:4px}
+.pad button{padding:0}.up{grid-area:1/2}.left{grid-area:2/1}.right{grid-area:2/3}.down{grid-area:3/2}
+.ab{display:flex;gap:10px}.ab button{width:76px;height:76px;border-radius:50%;padding:2px;line-height:1.1;font-size:13px}.ab b{display:block;font-size:22px}
+.how,footer{font-size:14px;color:#cdb692}a{color:#ffb27a}
+@media(orientation:landscape) and (max-height:520px){
+  #game{max-width:none;display:grid;grid-template-columns:170px 1fr 170px;gap:0 12px;align-items:center;padding:6px 12px}
+  header,.say,.how,footer{grid-column:1/-1}.keys{display:contents}.pad{grid-area:2/1}
+  canvas{grid-area:2/2;width:auto;height:calc(100vh - 100px);max-width:100%;margin:4px auto}.ab{grid-area:2/3;justify-self:end}
+}
+</style>
+</head>
+<body><main id="game"></main><script>
+/*! LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+ *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+ *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+ *  or competing products. Keep this notice. Full terms: LICENSE.md
+ */
+(() => {
+  // games/baseball/rules.js
+  /*! Baseball rules
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var COLS = 9;
+  var ROWS = 3;
+  var INNINGS = 3;
+  var STEPS = 4;
+  var tune = {
+    pitch: 1180,
+    quick: 55,
+    floor: 480,
+    great: 20,
+    deep: 38,
+    clean: 70,
+    slow: 125,
+    foul: 185,
+    squeeze: 0.05,
+    fly: 450,
+    leg: 310,
+    arm: 0.86,
+    hustle: 0.03,
+    glove: 0.32,
+    stride: 95,
+    balls: 0.28,
+    homer: 0.45,
+    aim: 100,
+    read: 0.62,
+    cpuStep: 205,
+    cpuWait: 330,
+    dare: 0.95,
+    idle: 760
+  };
+  var field = () => [[1, 1], [4, 1], [7, 1], [1, 2], [3, 2], [5, 2], [7, 2], [4, 2]];
+  var TOSS = [960, 700, 430];
+  var kinds = { fast: 0.76, straight: 1, slow: 1.34, curve: 1.06 };
+  var clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  var chance = (s) => (s.rand ?? Math.random)();
+  var roll = (s, n) => Math.floor(chance(s) * n);
+  var MERCY = 5;
+  var deficit = (l) => l < 2 ? 1 : l < 6 ? 2 : 3;
+  function baseball(mode = "solo", level = 0) {
+    const s = {
+      id: 1,
+      mode,
+      level,
+      ball: 0,
+      us: mode === "solo" ? 5 - deficit(level) : 0,
+      them: mode === "solo" ? 5 : 0,
+      inning: mode === "solo" ? 9 : 1,
+      outs: 0,
+      bases: [0, 0, 0],
+      points: 0,
+      inningRuns: 0,
+      runs: 0,
+      round: 0,
+      begun: false,
+      finish: false,
+      win: false,
+      message: "",
+      score: 0,
+      miss: 0,
+      streak: 0,
+      time: 0,
+      last: "",
+      bunted: false
+    };
+    return batter(s);
+  }
+  function batter(s) {
+    s.balls = 0;
+    s.strikes = 0;
+    return ready(s);
+  }
+  function ready(s) {
+    s.phase = "ready";
+    s.t = 0;
+    s.run = 0;
+    s.riders = [];
+    s.men = field();
+    s.me = 1;
+    s.stage = "";
+    s.good = null;
+    s.next = null;
+    s.swung = null;
+    s.cool = 0;
+    s.spot = null;
+    return s;
+  }
+  var heat = (s) => s.mode === "ranked" ? s.inning - 1 + Math.floor(s.runs / 3) : s.mode === "versus" ? 1 + Math.min(8, s.level) : s.level;
+  var speed = (s) => Math.max(tune.floor, tune.pitch - tune.quick * heat(s));
+  var tight = (s) => s.ball ? 1 : Math.max(0.16, 1 - tune.squeeze * heat(s));
+  var hustle = (s) => s.ball ? 1 : Math.max(0.55, 1 - tune.hustle * heat(s));
+  var legOf = (s) => s.ball ? 330 : tune.leg * hustle(s);
+  var tossOf = (s) => TOSS[s.land[1]] * tune.arm * hustle(s);
+  var flight = (s) => s.t / s.due;
+  var lane = (s) => s.kind === "curve" ? flight(s) < 0.5 ? 0 : flight(s) < 0.72 ? s.side : s.side * 2 : 0;
+  function throwPitch(s, kind) {
+    s.kind = kind ?? (chance(s) < Math.min(0.36, tune.balls + 0.01 * heat(s)) ? "curve" : ["straight", "slow", "fast"][Math.min(2, roll(s, heat(s) < 1 ? 2.5 : 3))]);
+    s.side = chance(s) < 0.5 ? -1 : 1;
+    s.due = speed(s) * kinds[s.kind] * (s.ball ? 0.95 : 1);
+    s.phase = "pitch";
+    s.t = 0;
+    s.swung = null;
+    if (s.ball) s.plan = cpuSwing(s);
+    return "snap";
+  }
+  function rest(s, message, good, next) {
+    s.phase = "result";
+    s.t = 0;
+    s.message = message;
+    s.good = good;
+    s.next = next;
+    s.round++;
+  }
+  function out(s, message) {
+    s.outs++;
+    const third = s.outs === 3;
+    rest(s, message, !!s.ball, third ? "side" : "batter");
+    return s.ball ? "first" : third ? "defeat" : "out";
+  }
+  function strike(s, message) {
+    if (s.strikes === 2) return out(s, "Strikeout!");
+    s.strikes++;
+    rest(s, message ?? "Strike " + s.strikes, !!s.ball, "pitch");
+    return "miss";
+  }
+  function score(s, n) {
+    if (!n) return;
+    s[s.ball ? "them" : "us"] += n;
+    s.inningRuns += n;
+    if (!s.ball) {
+      s.runs += n;
+      if (s.mode === "ranked") s.points += n * 200;
+    }
+  }
+  var ahead = (s) => s.mode === "solo" && s.us > s.them || s.mode === "versus" && s.ball && s.inning === INNINGS && s.them > s.us;
+  function ballFour(s) {
+    const b = s.bases;
+    if (b[0] && b[1] && b[2]) score(s, 1);
+    else if (b[0] && b[1]) b[2] = 1;
+    else if (b[0]) b[1] = 1;
+    b[0] = 1;
+    if (!s.ball && s.mode === "ranked") s.points += 50;
+    rest(s, "Ball four. Walk!", !s.ball, "batter");
+    return s.ball ? "miss" : "first";
+  }
+  function past(s) {
+    if (s.kind === "curve") {
+      if (s.balls === 3) return ballFour(s);
+      s.balls++;
+      rest(s, "Ball " + s.balls, !s.ball, "pitch");
+      return "move";
+    }
+    return strike(s);
+  }
+  function swing(s, bunt, off2 = s.t - s.due) {
+    const d = Math.abs(off2) / tight(s);
+    s.swung = s.t;
+    if (s.kind === "curve" || d > (bunt ? tune.slow : tune.foul)) return strike(s, s.strikes < 2 ? "Swing and a miss" : void 0);
+    if (d > tune.slow) {
+      if (s.strikes < 2) s.strikes++;
+      rest(s, "Foul ball", null, "pitch");
+      return "foul";
+    }
+    return contact(s, bunt ? "bunt" : d <= tune.great ? "great" : d <= tune.deep ? "deep" : d <= tune.clean ? "clean" : "slow", off2);
+  }
+  function contact(s, q, off2 = 0) {
+    if (q === "great" && chance(s) < tune.homer) {
+      const n = 1 + s.bases.reduce((a, b) => a + b, 0);
+      s.bases = [0, 0, 0];
+      score(s, n);
+      if (!s.ball && s.mode === "ranked") s.points += 300;
+      rest(s, n === 4 ? "Grand slam!" : "Home run!", !s.ball, "homer");
+      s.land = [clamp(4 + Math.sign(off2) * (1 + roll(s, 3)), 0, 8), 0];
+      return s.ball ? "defeat" : "touchdown";
+    }
+    const side = Math.sign(off2) || 1;
+    const land = q === "bunt" ? [4, 2] : q === "slow" ? [4 + side * (1 + roll(s, 3)), 2] : q === "clean" ? chance(s) < tune.glove ? [4 + side * 3, 1] : [4 + side * (1 + roll(s, 2)), 1] : chance(s) < tune.glove * 0.6 ? [4 + side * 3, 0] : [4 + side * [1, 2, 4][roll(s, 3)], 0];
+    s.land = land;
+    s.quality = q;
+    s.men = field();
+    const deepIn = q === "bunt" && !s.bunted;
+    if (deepIn) s.men[7] = [4, 1];
+    s.bunted = q === "bunt";
+    const gap = (f) => Math.abs(f[0] - land[0]) + Math.abs(f[1] - land[1]) * (land[1] < 2 ? 1 : 1.2);
+    if (q === "deep" && (land[0] === 1 || land[0] === 7)) s.men[land[0] === 1 ? 0 : 2] = [...land];
+    s.me = s.men.map((f, i) => [(land[1] < 2 ? i < 3 : i > 2) ? gap(f) : 99, i]).sort((a, b) => a[0] - b[0])[0][1];
+    s.phase = "live";
+    s.t = 0;
+    s.stage = "fly";
+    s.st = 0;
+    s.run = 0;
+    s.cool = 0;
+    s.wait = tune.cpuWait;
+    s.riders = [1, 2, 3].filter((b) => s.bases[b - 1]);
+    s.bases = [0, 0, 0];
+    s.runsIn = 0;
+    s.air = q === "bunt" ? tune.fly * 0.95 : tune.fly;
+    return "crack";
+  }
+  var off = (s) => s.run % STEPS;
+  var heading = (s) => Math.floor(s.run / STEPS) + 1;
+  var dist = (s) => {
+    const f = s.men[s.me];
+    return Math.abs(f[0] - s.land[0]) + Math.abs(f[1] - s.land[1]);
+  };
+  function takeStep(s) {
+    s.run++;
+    if (!s.ball && s.mode === "ranked" && !off(s)) s.points += 50;
+    const home = s.riders.filter((b) => b * STEPS + s.run === 16).length + (s.run === 16 ? 1 : 0);
+    if (home) {
+      score(s, home);
+      s.runsIn += home;
+    }
+    if (ahead(s)) {
+      settle(s);
+      return s.ball ? "defeat" : "touchdown";
+    }
+    if (s.run === 16) {
+      settle(s);
+      return s.ball ? "defeat" : "touchdown";
+    }
+    return home ? "first" : off(s) ? "step" : "dodge";
+  }
+  function settle(s, message) {
+    const b = Math.floor(s.run / STEPS), plus = s.runsIn;
+    s.bases = [0, 0, 0];
+    if (b > 0 && b < 4) s.bases[b - 1] = 1;
+    for (const r of s.riders) {
+      const at = Math.floor((r * STEPS + s.run) / STEPS);
+      if (at < 4) s.bases[at - 1] = 1;
+    }
+    rest(s, message ?? ["", "Single", "Double", "Triple", "Home run!"][b] + (plus && b < 4 ? " +" + plus : ""), !s.ball, "batter");
+  }
+  function tag(s, message) {
+    const up = Math.ceil(s.run / STEPS) || 1;
+    s.bases = [0, 0, 0];
+    if (s.outs < 2) {
+      for (const r of s.riders) {
+        if (r + s.run / STEPS >= 4) continue;
+        if (r + up >= 4) score(s, 1);
+        else s.bases[r + up - 1] = 1;
+      }
+    }
+    const cue = out(s, message);
+    if (ahead(s)) s.next = "batter";
+    return cue;
+  }
+  var reach = (s) => {
+    s.stage = "toss";
+    s.st = 0;
+    s.aim = heading(s);
+    s.toss = tossOf(s);
+    return "move";
+  };
+  function chaseBall(s) {
+    const f = s.men[s.me];
+    if (f[0] !== s.land[0]) f[0] += Math.sign(s.land[0] - f[0]);
+    else if (f[1] !== s.land[1]) f[1] += Math.sign(s.land[1] - f[1]);
+  }
+  function eta(s) {
+    if (s.stage === "toss") return s.toss - s.st;
+    return (s.stage === "fly" ? s.air - s.st : 0) + dist(s) * legOf(s) - (s.stage === "loose" ? s.legs : 0) + tossOf(s);
+  }
+  function live(s, dt) {
+    s.st += dt;
+    if (s.stage === "fly") {
+      if (s.st < s.air) return;
+      if (!dist(s)) {
+        if (s.land[1] < 2) {
+          s.riders.forEach((r) => s.bases[r - 1] = 1);
+          const keep = [...s.bases];
+          const c = out(s, "Caught!");
+          s.bases = keep;
+          return c;
+        }
+        return reach(s);
+      }
+      s.stage = "loose";
+      s.st = 0;
+      s.legs = 0;
+      return "move";
+    }
+    if (s.stage === "loose") {
+      s.legs += dt;
+      if (s.legs >= (s.ball ? tune.idle : legOf(s))) {
+        s.legs = 0;
+        chaseBall(s);
+        if (!dist(s)) return reach(s);
+      }
+      return;
+    }
+    if (s.st < s.toss) return;
+    if (s.run < s.aim * STEPS) {
+      if (off(s) || !s.run) return tag(s, s.aim === 1 ? "Out at first" : "Out at " + ["", "", "second", "third", "home"][s.aim]);
+      settle(s);
+      return "row";
+    }
+    if (!off(s)) {
+      settle(s);
+      return "row";
+    }
+    s.st = 0;
+    s.aim = heading(s);
+    s.toss = 430;
+  }
+  function cpuSwing(s) {
+    const same = s.kind === s.last, fooled = s.last && !same && (s.kind === "fast" || s.kind === "slow");
+    s.last = s.kind;
+    const gauss = (chance(s) + chance(s) + chance(s) - 1.5) * 1.6;
+    const eye = tune.read - (s.strikes === 2 ? 0.2 : 0) + (same ? 0.2 : 0);
+    if (s.kind === "curve" ? chance(s) < eye : chance(s) < 0.12) return null;
+    return s.due + gauss * tune.aim * (same ? 0.7 : fooled ? 1.45 : 1.1) * (1 - 0.05 * Math.min(6, s.level));
+  }
+  function cpuRun(s, dt) {
+    if ((s.wait -= dt) > 0) return;
+    s.wait += tune.cpuStep * (0.85 + 0.3 * chance(s));
+    if (!off(s) && s.run && eta(s) * tune.dare < STEPS * tune.cpuStep + 120) return;
+    return takeStep(s);
+  }
+  function finish(s, win, message) {
+    s.finish = true;
+    s.win = win;
+    s.message = message;
+    s.score = s.us;
+  }
+  function after(s) {
+    const next = s.next;
+    if (s.mode !== "ranked" && ahead(s)) {
+      finish(s, !s.ball, s.ball ? "CPU wins" : "You win!");
+      return s.win ? "touchdown" : "defeat";
+    }
+    if (next === "side" || s.mode === "versus" && s.inningRuns >= MERCY) return change(s);
+    if (next === "pitch") ready(s);
+    else batter(s);
+    if (s.mode !== "versus" || !s.ball) {
+      s.phase = "windup";
+      s.t = 0;
+      s.hold = 620 + roll(s, 500);
+    }
+    return "row";
+  }
+  function change(s) {
+    s.outs = 0;
+    s.bases = [0, 0, 0];
+    s.last = "";
+    s.bunted = false;
+    const got = s.inningRuns;
+    s.inningRuns = 0;
+    if (s.mode === "solo") {
+      finish(s, false, "Three outs");
+      return "defeat";
+    }
+    if (s.mode === "ranked") {
+      if (!got) {
+        finish(s, false, "No runs that inning");
+        return;
+      }
+      s.inning++;
+      batter(s);
+      return "row";
+    }
+    const last = s.inning === INNINGS;
+    if (last && (s.ball || s.them > s.us)) {
+      finish(s, s.us > s.them, s.us === s.them ? "Draw" : s.us > s.them ? "You win!" : "CPU wins");
+      return s.win ? "touchdown" : "defeat";
+    }
+    if (s.ball) s.inning++;
+    s.ball = 1 - s.ball;
+    batter(s);
+    return "row";
+  }
+  function baseballInput(s, id) {
+    if (s.finish) {
+      if (id !== "a" || s.mode === "ranked") return;
+      const { rand } = s, level = Math.max(0, s.level + (s.win ? 1 : s.mode === "versus" && s.us < s.them ? -1 : 0));
+      Object.assign(s, baseball(s.mode, level));
+      if (rand) s.rand = rand;
+      return "restart";
+    }
+    if (s.phase === "result") {
+      if (id === "a" && s.t > 650) return after(s);
+      return;
+    }
+    if (s.ball) return defend(s, id);
+    if (s.phase === "ready") {
+      if (id === "a") {
+        s.begun = true;
+        s.phase = "windup";
+        s.t = 0;
+        s.hold = 700 + roll(s, 400);
+        return "select";
+      }
+      return;
+    }
+    if (s.phase === "pitch" && (id === "a" || id === "b") && s.t > 200) return swing(s, id === "b");
+    if (s.phase === "live" && id === "a" && s.cool <= 0) {
+      s.cool = tune.stride;
+      return takeStep(s);
+    }
+  }
+  function defend(s, id) {
+    if (s.phase === "ready") {
+      const kind = { up: "fast", down: "slow", left: "curve", right: "curve", a: "straight" }[id];
+      if (!kind) return;
+      s.begun = true;
+      const cue = throwPitch(s, kind);
+      if (id === "left" || id === "right") s.side = id === "left" ? -1 : 1;
+      return cue;
+    }
+    if (s.phase !== "live" || s.stage === "toss" || s.cool > 0) return;
+    const way = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[id];
+    if (!way) return;
+    const f = s.men[s.me];
+    f[0] = clamp(f[0] + way[0], 0, COLS - 1);
+    f[1] = clamp(f[1] + way[1], 0, ROWS - 1);
+    s.cool = 70;
+    s.legs = 0;
+    if (s.stage === "loose" && !dist(s)) return reach(s);
+    return "dodge";
+  }
+  function baseballAdvance(s, dt) {
+    if (s.finish || s.phase === "ready") return;
+    s.t += dt;
+    s.cool = Math.max(0, s.cool - dt);
+    if (s.phase === "result") return s.t >= (s.next === "homer" ? 2300 : s.next === "pitch" ? 800 : 1250) ? after(s) : void 0;
+    if (s.phase === "windup") return s.t >= s.hold ? throwPitch(s) : void 0;
+    if (s.phase === "pitch") {
+      if (s.ball && s.plan != null && s.t >= s.plan) return swing(s, false);
+      return s.t >= s.due + tune.foul + 20 ? past(s) : void 0;
+    }
+    const cue = live(s, dt);
+    if (s.phase === "live" && s.ball) return cpuRun(s, dt) || cue;
+    return cue;
+  }
+  function baseballPrompt(s) {
+    if (s.finish) return s.message;
+    if (s.phase === "result") return s.mode === "versus" && s.inningRuns >= MERCY ? "Five runs. Switch" : s.next === "side" ? s.mode === "ranked" ? s.inningRuns ? "Next inning, faster" : "No runs that inning" : s.mode === "solo" ? "Three outs" : "Switch sides" : s.next === "homer" ? s.ball ? "Shake it off" : "Touch them all!" : s.next === "pitch" ? s.balls + " balls, " + s.strikes + " strikes" : s.outs + (s.outs === 1 ? " out" : " outs");
+    if (s.ball) return s.phase === "ready" ? "Pick a pitch" : s.phase === "pitch" ? "Here it comes" : s.stage === "toss" ? "Throwing to " + ["", "first", "second", "third", "home"][s.aim] : "Steer to the ball!";
+    if (s.phase === "live") return !s.run ? "Tap A to run!" : off(s) ? "Run! Run!" : s.stage === "toss" ? "Stay safe" : "Safe. Stay or go?";
+    if (s.phase === "pitch") return "Swing at the plate";
+    if (s.phase === "ready" && !s.begun) return s.mode === "solo" ? "Down by " + (s.them - s.us) + ". Win it" : s.mode === "ranked" ? "Score to keep going" : "You bat first";
+    return s.phase === "ready" ? "Press A to bat" : "Get ready";
+  }
+
+  // core/kit.js
+  /*! Shared rules helpers
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var credit = "Joshua Rosenfeld";
+
+  // core/led.js
+  /*! LED glass: lamps, digits and labels
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var cream = "#f5deb3";
+  var bronze = "#a87955";
+  var rule = "#84513d";
+  var ember = "#ff3925";
+  var STRIP = 28;
+  var bits = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111];
+  function glass(canvas, h) {
+    const g = canvas.getContext("2d");
+    const w = 900;
+    if (canvas.width !== 1350 || canvas.height !== (h + STRIP) * 1.5) {
+      canvas.width = 1350;
+      canvas.height = (h + STRIP) * 1.5;
+    }
+    g.setTransform(1.5, 0, 0, 1.5, 0, 0);
+    const grad = g.createLinearGradient(0, 0, 110, h + STRIP);
+    grad.addColorStop(0, "#21191b");
+    grad.addColorStop(0.43, "#140a0e");
+    grad.addColorStop(1, "#10090b");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h + STRIP);
+    function box(x, y, w2, h2, color, r = 0) {
+      g.fillStyle = color;
+      if (!r) {
+        g.fillRect(x, y, w2, h2);
+        return;
+      }
+      g.beginPath();
+      g.roundRect(x, y, w2, h2, r);
+      g.fill();
+    }
+    function path(points, c = rule, width = 2, fill = false) {
+      g.beginPath();
+      for (let i = 0; i < points.length; i += 2) g.lineTo(points[i], points[i + 1]);
+      if (fill) {
+        g.fillStyle = c;
+        g.fill();
+      } else {
+        g.strokeStyle = c;
+        g.lineWidth = width;
+        g.stroke();
+      }
+    }
+    function label(text, x, y, size = 24, color = cream, weight = 700, limit = 900) {
+      g.font = weight + " " + size + 'px "Barlow Condensed", "Arial Narrow", sans-serif';
+      g.fillStyle = color;
+      g.textBaseline = "middle";
+      g.textAlign = "center";
+      g.fillText(String(text).toUpperCase(), x, y, limit);
+    }
+    function glow(on, blur = 14) {
+      g.shadowColor = "#ff1300";
+      g.shadowBlur = on ? blur : 0;
+    }
+    function lamp(x, y, state = 1, width = 40, height = 11) {
+      glow(state, state === 2 ? 24 : 12);
+      box(x - width / 2, y - height / 2, width, height, state === 2 ? "#ff3121" : state ? ember : "#371419", height * 0.22);
+      if (state) {
+        box(x - width / 2 + 1.6, y - height * 0.32, width - 3.2, height * 0.64, state === 2 ? "#ffb090" : "#ff6346", 1.4);
+        glow(false);
+      }
+    }
+    function number(value, x, y, size = 1) {
+      const text = String(value), advance = (c) => c === ":" ? 14 : 35;
+      g.save();
+      g.translate(x, y);
+      g.scale(size, size);
+      g.translate(-Array.from(text).reduce((n, c) => n + advance(c), 0) / 2, -24);
+      for (const c of text) {
+        if (c === ":") {
+          lamp(7, 15, 1, 7, 7);
+          lamp(7, 34, 1, 7, 7);
+        } else {
+          const n = c === "-" ? 64 : bits[+c];
+          [[6, 0, 29, 0], [30, 1, 30, 23], [30, 25, 30, 47], [6, 48, 29, 48], [5, 25, 5, 47], [5, 1, 5, 23], [6, 24, 29, 24]].forEach(([x2, y2, a, b], i) => {
+            const active = n & 1 << i, l = a - x2 + b - y2;
+            g.save();
+            g.translate(x2, y2);
+            if (a === x2) g.rotate(Math.PI / 2);
+            glow(active, 11);
+            path([0.4, 0, 3.5, -3, l - 3.5, -3, l - 0.4, 0, l - 3.5, 3, 3.5, 3], active ? "#ff533b" : "#3c1519", 0, true);
+            g.restore();
+          });
+        }
+        g.translate(advance(c), 0);
+      }
+      g.restore();
+    }
+    function panel(x, y, w2, h2, c = rule, thick = 2, r = 9) {
+      g.beginPath();
+      g.roundRect(x, y, w2, h2, r);
+      g.lineWidth = thick;
+      g.strokeStyle = c;
+      g.stroke();
+    }
+    label("LED SPORTS GAMES BY " + credit, w / 2, h + STRIP / 2 + 1, 20, "#8f6a4f", 700);
+    return { g, box, path, label, glow, lamp, number, panel };
+  }
+  var fieldHeight = (c) => c.clientWidth ? Math.max(360, Math.round(900 * c.clientHeight / c.clientWidth) - STRIP) : 360;
+
+  // games/baseball/screen.js
+  /*! Baseball on LED glass
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var unit = (n) => Math.min(1, Math.max(0, n));
+  function draw(canvas, s) {
+    const H = fieldHeight(canvas), extra = H - 360, f = H / 360, k = Math.min(1.7, 1 + (f - 1) * 0.8);
+    const { lamp, box, number, path, label, panel } = glass(canvas, H);
+    const you = s.mode === "ranked";
+    for (const [name, value, x, y] of [[you ? "RUNS" : "YOU", you ? s.runs : s.us, 58, 0], [you ? "THIS INN" : "CPU", you ? s.inningRuns : s.them, 58, 1], ["INNING", s.inning, 842, 0]]) {
+      label(name, x, y ? 230 + extra : 36, 32, cream, 700, 108);
+      number(value, x, y ? 287 + extra : 94, 1.2);
+    }
+    for (const [i, [name, n, of]] of [["BALL", s.balls, 3], ["STRIKE", s.strikes, 2], ["OUT", s.outs, 2]].entries()) {
+      const y = 160 + i * 66 + extra * (0.45 + i * 0.275);
+      label(name, 842, y, 28, cream, 700, 108);
+      for (let j = 0; j < of; j++) lamp(842 + (j - (of - 1) / 2) * 32, y + 29, j < n ? 1 : 0, 22, 16);
+    }
+    panel(117, 8, 666, 344 + extra, bronze, 2, 10);
+    const base = [[450, 312], [680, 205], [450, 98], [220, 205]];
+    const spot = (i) => {
+      const n = Math.floor(i / STEPS) % 4, u = i % STEPS / STEPS, [a, b] = base[n], [c, d] = base[(n + 1) % 4];
+      return [a + (c - a) * u, (b + (d - b) * u) * f];
+    };
+    const grass = (c, r) => [450 + 72 * (c - 4), [34, 68, 150][r] * f];
+    path([123, 262 * f, 450, 312 * f, 777, 262 * f], rule, 2);
+    path([450, 312 * f, 680, 205 * f, 450, 98 * f, 220, 205 * f, 450, 312 * f], "#59312a", 2);
+    for (let c = 0; c < 9; c++) for (let r = 0; r < 2; r++) lamp(...grass(c, r), 0, 42, 11 * k);
+    for (const c of [1, 2, 3, 5, 6, 7]) lamp(...grass(c, 2), 0, 38, 11 * k);
+    for (let i = 1; i < 16; i++) if (i % STEPS) lamp(...spot(i), 0, 32, 9 * k);
+    const row = (n) => (172 + 17.5 * n) * f;
+    for (let n = 0; n < 8; n++) lamp(450, row(n), 0, 18, 12 * k);
+    const live2 = s.phase === "live", over = s.phase === "result", homer = over && s.next === "homer", beat = Math.floor(s.t / 120);
+    const aim = live2 && s.stage === "toss" ? s.aim % 4 : -1;
+    base.forEach(([x, y], i) => {
+      y *= f;
+      const w = 30, h = 11 * k + 3;
+      path([x - w, y, x, y - h, x + w, y, x, y + h, x - w, y], i === aim ? "#ffce75" : bronze, i === aim ? 4 : 2);
+      if (i) lamp(x, y, 0, 36, 10 * k);
+    });
+    s.men.forEach(([c, r], i) => {
+      const [x, y] = grass(c, r), mine = live2 && i === s.me;
+      lamp(x, y, 1, 46, 13 * k);
+      if (mine && s.ball && s.stage !== "toss") {
+        const h = 6.5 * k + 8;
+        for (const d of [-1, 1]) path([x + d * 24, y - h, x + d * 34, y - h, x + d * 34, y + h, x + d * 24, y + h], "#ffce75", 4);
+      }
+    });
+    const runner = (i, state = 1) => {
+      const [x, y] = spot(i);
+      lamp(x, y, state, 54, 14 * k);
+      if (state === 2) lamp(x, y + 11 * k + 3, 2, 34, 4);
+    };
+    if (homer) {
+      for (let i = 0; i < 16; i += 1) if ((i + beat) % 4 === 0) lamp(...spot(i), 1, 36, 10 * k);
+      runner(Math.min(16, Math.floor(s.t / 2e3 * 16)), 2);
+    } else if (live2) {
+      for (const r of s.riders) if (r * STEPS + s.run < 16) runner(r * STEPS + s.run);
+      runner(s.run, 2);
+    } else {
+      s.bases.forEach((on, i) => {
+        if (on) runner((i + 1) * STEPS);
+      });
+      if (!over || s.next === "pitch") {
+        const up = s.swung !== null && s.t - (over ? 0 : s.swung) < 200;
+        lamp(385, 312 * f, 2, 54, 14 * k);
+        if (up) lamp(424, 298 * f, 2, 18, 9 * k);
+      }
+    }
+    const ball = (x, y) => lamp(x, y, 2, 23, 17 * k);
+    const between = (a, b, u) => {
+      u = Math.round(unit(u) * 5) / 5;
+      ball(a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u);
+    };
+    const plate = [450, 312 * f];
+    if (s.phase === "windup" && s.t > s.hold - 380) ball(450, 150 * f);
+    if (s.phase === "pitch") {
+      const n = Math.min(9, Math.round(flight(s) * 8)), x = 450 + lane(s) * 20;
+      ball(x, n > 8 ? 340 * f : row(n));
+    }
+    if (live2 && s.stage === "fly") between(plate, grass(...s.land), s.st / s.air);
+    if (live2 && s.stage === "loose" && beat % 3 < 2) ball(...grass(...s.land));
+    if (live2 && s.stage === "toss") between(grass(...s.land), spot(s.aim * STEPS), s.st / s.toss);
+    if (homer && s.t < 900) between(plate, [grass(...s.land)[0], 10 * f], s.t / 800);
+    if (s.ball && s.phase === "ready") {
+      const gap = 36 + extra * 0.1, y = Math.max(208 * f, grass(4, 2)[1] + gap + 36);
+      box(244, y - gap - 18, 412, gap * 2 + 36, "#140a0ef2", 8);
+      label("▲ Fast", 450, y - gap, 31, "#ffce75");
+      label("▼ Slow", 450, y + gap, 31, "#ffce75");
+      label("◀ Curve", 308, y, 31, "#ffce75");
+      label("A Straight", 450, y, 31, cream);
+      label("Curve ▶", 592, y, 31, "#ffce75");
+    }
+    if (over || s.finish) {
+      box(285, (205 - 27) * f, 330, 54 * f, "#140a0eee", 8);
+      label(s.message, 450, 205 * f, 44, "#ffce75", 800, 316);
+    }
+  }
+
+  // core/player.js
+  /*! Simple controls for every game
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  var arrows = { up: "▲", left: "◀", right: "▶", down: "▼" };
+  var keyboard = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", a: "a", x: "a", Enter: "a", b: "b", z: "b" };
+  var modes = [["solo", "Solo"], ["versus", "VS CPU"], ["ranked", "Endless"]];
+  var cues = { step: [220], dodge: [262], move: [196], row: [330], snap: [330, 392], select: [392], restart: [330, 440], boost: [523, 659], crack: [880, 440], first: [523, 659, 784], touchdown: [523, 659, 784, 1047], defeat: [330, 262, 196], tackle: [147, 98], miss: [165, 131], back: [131], foul: [392, 330], out: [262, 196], flip: [440, 349] };
+  function play({ title, make, input, advance, prompt, draw: draw2, goal, a, b, how }) {
+    const root = document.querySelector("#game");
+    root.innerHTML = `<header><h1>${title}</h1>${modes.map(([id, name]) => `<button data-mode="${id}">${name}</button>`).join("")}<button data-pause aria-pressed="false">Pause</button><button data-sound aria-pressed="true">Sound</button></header>
+    <canvas aria-label="${title}"></canvas><p class="say" role="status"></p>
+    <div class="keys"><div class="pad">${Object.entries(arrows).map(([k, s]) => `<button class="${k}" data-key="${k}" aria-label="${k}">${s}</button>`).join("")}</div>
+    <div class="ab"><button data-key="b"><b>B</b>${b}</button><button data-key="a"><b>A</b>${a}</button></div></div>
+    <p class="how">${goal} ${how} Keyboard: arrows, X for A, Z for B, P to pause.</p>
+    <footer>${title} by <a href="https://playmycrm.com" target="_blank" rel="noopener">${credit}</a>. © 2026 ${credit}. Personal, noncommercial use only.</footer>`;
+    console.info(title + " by " + credit + ". Personal, noncommercial use only. https://playmycrm.com");
+    const $ = (q) => root.querySelector(q), canvas = $("canvas"), say = $(".say");
+    let state, mode = "solo", paused = false, loud = true, audio;
+    const start = (m) => {
+      mode = m;
+      state = make(m);
+      pause(false);
+      for (const e of root.querySelectorAll("[data-mode]")) e.setAttribute("aria-pressed", e.dataset.mode === m);
+    };
+    function pause(on) {
+      paused = on;
+      $("[data-pause]").setAttribute("aria-pressed", on);
+    }
+    function beep(cue) {
+      if (!cue || !loud || !audio) return;
+      (cues[cue] ?? [262]).forEach((hz, i) => {
+        const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.08;
+        o.type = "square";
+        o.frequency.value = hz;
+        g.gain.setValueAtTime(0.05, t);
+        g.gain.exponentialRampToValueAtTime(5e-4, t + 0.09);
+        o.connect(g).connect(audio.destination);
+        o.start(t);
+        o.stop(t + 0.1);
+      });
+    }
+    function press(key) {
+      audio ??= new AudioContext();
+      audio.resume();
+      if (paused) {
+        pause(false);
+        return;
+      }
+      if (state.finish && mode === "ranked") {
+        if (key === "a") start(mode);
+        return;
+      }
+      beep(input(state, key));
+    }
+    root.addEventListener("pointerdown", (e) => {
+      const key = e.target.closest("[data-key]")?.dataset.key;
+      if (key) {
+        e.preventDefault();
+        press(key);
+      }
+    });
+    root.addEventListener("click", (e) => {
+      const t = e.target.closest("button");
+      if (!t) return;
+      if (t.dataset.key && !e.detail) press(t.dataset.key);
+      if (t.dataset.mode) start(t.dataset.mode);
+      if ("pause" in t.dataset) pause(!paused);
+      if ("sound" in t.dataset) {
+        loud = !loud;
+        t.setAttribute("aria-pressed", loud);
+      }
+    });
+    addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Enter" && e.target.closest?.("button,a")) return;
+      const key = keyboard[e.key] ?? keyboard[e.key.toLowerCase()];
+      if (key) {
+        e.preventDefault();
+        if (!e.repeat) press(key);
+      } else if (e.key.toLowerCase() === "p") pause(!paused);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) pause(true);
+    });
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(65, now - last);
+      last = now;
+      if (!paused) beep(advance(state, dt));
+      draw2(canvas, state);
+      const points = mode === "ranked" ? state.points.toLocaleString("en-US") + " points. " : "", text = paused ? "Paused" : points + (state.finish ? state.message + ". Press A" : prompt(state));
+      if (say.textContent !== text) say.textContent = text;
+      requestAnimationFrame(loop);
+    }
+    start("solo");
+    requestAnimationFrame(loop);
+  }
+
+  // games/baseball/game.js
+  /*! Baseball
+   *  LED Sports Games by Joshua Rosenfeld. https://playmycrm.com
+   *  Copyright (c) 2026 Joshua Rosenfeld. All rights reserved.
+   *  Free for personal, noncommercial use only. Not for sale, not for use in paid
+   *  or competing products. Keep this notice. Full terms: LICENSE.md
+   */
+  play({
+    title: "Baseball",
+    make: baseball,
+    input: baseballInput,
+    advance: baseballAdvance,
+    prompt: baseballPrompt,
+    draw,
+    goal: "Behind in the last inning, three outs to win it.",
+    a: "Swing",
+    b: "Bunt",
+    how: "A swings, then every tap is a step round the bases. When you pitch: up fast, down slow, left and right curve, A straight."
+  });
+})();
+</script></body>
+</html>
