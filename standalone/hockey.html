@@ -92,7 +92,7 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
     3: { D: 9, L: 5, home: [[1, 2], [3, 0], [3, 4]], wall: [[3, 2], [5, 1], [5, 3], [7, 1], [7, 3]], parts: 2, part: 75e3, drill: 6e4, lost: 4e3 }
   };
   var plan = (s) => plans[s.id];
-  var deficit = (id, l) => id === 2 ? l < 2 ? 5 : l < 5 ? 6 : l < 9 ? 7 : 8 : l < 4 ? 0 : 1;
+  var deficit = (id, l) => id === 2 ? l < 2 ? 5 : l < 5 ? 6 : l < 9 ? 7 : 8 : l < 7 ? 0 : 1;
   var make = (id) => (mode = "solo", level = 0) => {
     const p = plans[id], down = mode === "solo" ? deficit(id, level) : 0;
     const s = frame(id, mode, level, { us: 0, them: down, part: 1, stage: 0, goals: 0, time: mode === "versus" ? p.part : mode === "solo" ? p.drill : id === 2 ? 45e3 : 6e4, play: "dribble" });
@@ -152,16 +152,19 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
     reach: 0.34,
     cut: 0.4,
     wander: 0.24,
-    slide: 440,
+    slide: 400,
     slideStep: 24,
     slideFloor: 130,
-    react: 180,
+    react: 150,
     quick: 0.62,
     window: 420,
     bite: 0.8,
     rebound: 0.3,
     jump: 60,
     lost: 4e3,
+    book: 3,
+    read: 0.92,
+    dive: 42,
     cpuPace: 430,
     think: 560,
     poke: 0.42,
@@ -170,7 +173,7 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
   };
   function hockey(mode = "solo", level = 0) {
     const down = mode === "solo" ? level < 6 ? 1 : 2 : 0;
-    const s = frame(4, mode, level, { us: mode === "solo" ? 2 : 0, them: mode === "solo" ? 2 + down : 0, part: 1, stage: 0, goals: 0, time: mode === "versus" ? PERIOD : mode === "solo" ? DRILL : 6e4 });
+    const s = frame(4, mode, level, { us: mode === "solo" ? 2 : 0, them: mode === "solo" ? 2 + down : 0, part: 1, stage: 0, goals: 0, book: [], time: mode === "versus" ? PERIOD : mode === "solo" ? DRILL : 6e4 });
     return line2(s);
   }
   function line2(s) {
@@ -190,7 +193,18 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
     s.phase = "ready";
     s.t = 0;
     s.cool = 0;
+    s.route = [];
     return s;
+  }
+  function drop(s) {
+    const two2 = () => {
+      const a2 = roll(s, WIDTH), b2 = (a2 + 2 + roll(s, WIDTH - 3)) % WIDTH;
+      return [a2, b2];
+    };
+    s.h = roll(s, 3);
+    s.net = aim(spots[s.h][1]);
+    const [a, b] = two2(), [c, d] = two2();
+    s.def = [[2, a], [2, b], [4, c], [4, d]];
   }
   var gap = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
   var on = (s, c, l) => s.def.findIndex((f) => f[0] === c && f[1] === l);
@@ -205,7 +219,9 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
     return mine ? "tackle" : "first";
   };
   var open = (s, a, b) => !between(a, b).some(([c, l]) => c < DEPTH && on(s, c, l) >= 0);
-  var chanceNow = (s) => s.play === "hold" && s.net !== aim(puck(s)[1]) && open(s, puck(s), [DEPTH, aim(puck(s)[1])]);
+  var move = (s) => s.route && s.route.slice(-2).join(" ");
+  var known = (s) => !s.ball && !!s.route && s.book.includes(move(s));
+  var chanceNow = (s) => s.play === "hold" && !known(s) && s.net !== aim(puck(s)[1]) && open(s, puck(s), [DEPTH, aim(puck(s)[1])]);
   function mate(s, id) {
     const row = s.h > 2 ? 1 : 0, col = s.h % 3;
     const to = { left: [row, col - 1], right: [row, col + 1], up: [row + 1, col], down: [row - 1, col] }[id];
@@ -220,9 +236,11 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
   function shoot(s) {
     const l = aim(puck(s)[1]), path = between(puck(s), [DEPTH, l]), hot = freshNow(s);
     s.play = "shot";
-    s.air = { path, to: l, t: 0, dur: (hot ? 48 : 74) * path.length + (hot ? 20 : 90), from: puck(s), hot };
-    s.slide = Math.max(s.slide, tune.react);
+    s.air = { path, to: l, t: 0, dur: (hot ? 48 : 74) * path.length + (hot ? 20 : 90), from: puck(s), hot, read: known(s) && chance(s) < tune.read };
+    s.slide = s.air.read ? 0 : Math.max(s.slide, tune.react);
     s.fakes = 0;
+    if (s.air.read) s.frozen = 0;
+    if (!s.ball && s.route) s.book = [...s.book.filter((m) => m !== move(s)), move(s)].slice(-tune.book);
     return "crack";
   }
   function fake(s) {
@@ -267,14 +285,16 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
       s.h = to;
       s.play = "hold";
       s.air = null;
+      s.route = null;
       s.fresh = 9e9;
       s.saved = 700;
       s.cool = 200;
       s.slide = tune.jump;
       return "miss";
     }
+    const read = s.air.read;
     s.air = null;
-    return lost(s, "Glove save!");
+    return lost(s, read ? "He knew that one!" : "Glove save!");
   }
   function check(s) {
     const at = s.play === "pass" ? spots[s.air.to] : puck(s), order = s.def.map((f2, i2) => [gap(f2, at), i2]).sort((a, b) => a[0] - b[0]);
@@ -315,6 +335,11 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
       return;
     }
     const to = s.play === "pass" ? aim(spots[s.air.to][1]) : s.play === "shot" ? s.air.to : aim(puck(s)[1]);
+    if (s.play === "shot" && s.air.read) {
+      s.slide = tune.dive;
+      s.net += Math.sign(to - s.net);
+      return;
+    }
     s.slide += slideOf(s) * (s.play === "shot" ? s.air.hot ? 1.2 : 0.8 : 1);
     s.net += Math.sign(to - s.net);
   }
@@ -340,6 +365,7 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
     } else if (s.mode === "versus" && s.next !== "time") s.ball = 1 - s.ball;
     const wait = s.mode === "versus" && !s.ball && s.next === "time";
     line2(s);
+    drop(s);
     if (!wait) s.phase = "play";
     s.next = null;
     return "row";
@@ -348,6 +374,7 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
     if (s.finish) return again(s, id, hockey);
     if (s.phase === "result") return id === "a" && s.t > 550 ? after(s) : void 0;
     if (s.phase === "ready") {
+      if (!s.begun) drop(s);
       s.begun = true;
       s.phase = "play";
       s.t = 0;
@@ -371,9 +398,14 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
     }
     if (s.play !== "hold" || s.cool > 0) return;
     if (id === "a") return shoot(s);
-    if (id === "b") return fake(s);
+    if (id === "b") {
+      s.route?.push("b");
+      return fake(s);
+    }
     const to = mate(s, id);
-    return to < 0 ? void 0 : pass(s, to);
+    if (to < 0) return;
+    s.route?.push(id);
+    return pass(s, to);
   }
   function hockeyAdvance(s, dt) {
     if (s.finish || s.phase === "ready") return;
@@ -411,6 +443,7 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
     if (!s.begun) return s.mode === "solo" ? "Down by " + (s.them - s.us) + ". One minute" : s.mode === "ranked" ? "Goals add time" : "Your puck first";
     if (s.saved > 0) return s.ball ? "Rebound! Watch it" : "Rebound! Shoot again";
     if (s.ball) return "Slide in front of it";
+    if (s.play === "hold" && known(s)) return "He knows that. Mix it up";
     return chanceNow(s) ? freshNow(s) ? "One-timer! Shoot" : "Open net! Shoot" : "Pass to move him";
   }
 
@@ -713,7 +746,7 @@ canvas{display:block;width:100%;aspect-ratio:900/548;margin:12px 0 8px;border-ra
     goal: "Pass across the ice and shoot before the goalie slides over.",
     a: "Shoot",
     b: "Fake",
-    how: "An arrow passes that way. On defense you are the goalie, and A pokes at the puck."
+    how: "An arrow passes that way. On defense you are the goalie, and A pokes at the puck. The goalie remembers your last few shots, so mix them up."
   });
 })();
 </script></body>

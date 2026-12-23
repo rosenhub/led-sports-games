@@ -18,7 +18,7 @@ export const tune={
   3:{pace:440,step:16,floor:200,bold:.18,press:.45,wander:.3,calm:.02,mate:430,think:380,mates:520,cpuBold:.12,stride:75,slip:.4,keep:520,dive:170,quick:12,feed:.2,reach:.3,stun:480}
 }
 const plan=s=>plans[s.id],T=s=>tune[s.id]
-export const deficit=(id,l)=>id===2?(l<2?5:l<5?6:l<9?7:8):l<4?0:1
+export const deficit=(id,l)=>id===2?(l<2?5:l<5?6:l<9?7:8):l<7?0:1
 const make=id=>(mode='solo',level=0)=>{
   const p=plans[id],down=mode==='solo'?deficit(id,level):0
   const s=frame(id,mode,level,{us:0,them:down,part:1,stage:0,goals:0,time:mode==='versus'?p.part:mode==='solo'?p.drill:id===2?45000:60000,play:'dribble'})
@@ -32,7 +32,7 @@ function line(s){
   s.left=p.shot??0;s.keep=2;s.slide=0;s.air=null;s.loose=null;s.caught=9e9;s.phase='ready';s.swing=0
   return s
 }
-export const pace=s=>s.ball?T(s).mates:Math.max(T(s).floor,T(s).pace-T(s).step*heat(s))
+export const pace=s=>s.ball?T(s).mates:Math.max(T(s).floor,T(s).pace+(s.id===3&&s.mode==='solo'?Math.max(0,90-18*s.level):0)-T(s).step*heat(s))
 const gap=(a,b)=>Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])
 const on=(list,c,l)=>list.findIndex(f=>f[0]===c&&f[1]===l)
 const inside=(s,c,l)=>c>=0&&c<plan(s).D&&l>=0&&l<plan(s).L
@@ -67,10 +67,12 @@ export function target(s){
 }
 export const good=s=>s.id===2?odds(s)>=.6:clear(s)&&carrier(s)[0]>=4
 
+// Early solo soccer forgives a lost ball. It costs more as you climb.
+export const fine=s=>s.id===3&&s.mode==='solo'?Math.min(4000,1000+500*s.level):plan(s).lost
 const solo=s=>s.mode==='solo'&&s.us>s.them
 function lose(s,message){
   const mine=!s.ball
-  if(s.mode!=='versus')s.time=Math.max(0,s.time-plan(s).lost)
+  if(s.mode!=='versus')s.time=Math.max(0,s.time-fine(s))
   rest(s,message,!mine,'over');return mine?'tackle':'first'
 }
 function scored(s,n,message){
@@ -189,7 +191,7 @@ function drift(s){
 function mind(s,dt){
   if((s.slide-=dt)>0)return
   const to=s.play==='shot'?s.air.to:mouth(s.play==='loose'?s.loose[1]:carrier(s)[1])
-  s.slide+=s.play==='shot'?T(s).dive*2:Math.max(130,T(s).keep-T(s).quick*(s.ball?0:heat(s)))
+  s.slide+=s.play==='shot'?T(s).dive*2:Math.max(130,T(s).keep+(s.id===3&&s.mode==='solo'&&!s.ball?Math.max(0,140-28*s.level):0)-T(s).quick*(s.ball?0:heat(s)))
   s.keep+=Math.sign(to-s.keep)
 }
 // What a good player would do next. The CPU uses it, and so does the lesson.
@@ -275,7 +277,7 @@ export function courtAdvance(s,dt){
 export function courtPrompt(s){
   const hoops=s.id===2
   if(s.finish)return s.message
-  if(s.phase==='result')return s.next==='time'?s.mode==='versus'&&s.part<plan(s).parts?'Get ready':'Final':s.next==='scored'?solo(s)?'What a finish!':s.ball?'Your ball next':'What a play!':s.mode!=='versus'?'Lost 4 seconds':s.ball?'Your ball next':'CPU ball next'
+  if(s.phase==='result')return s.next==='time'?s.mode==='versus'&&s.part<plan(s).parts?'Get ready':'Final':s.next==='scored'?solo(s)?'What a finish!':s.ball?'Your ball next':'What a play!':s.mode!=='versus'?'Lost '+(fine(s)/1000)+(fine(s)===1000?' second':' seconds'):s.ball?'Your ball next':'CPU ball next'
   if(s.phase==='ready'&&!s.begun)return s.mode==='solo'?s.them===s.us?'Next goal wins it':'Down by '+(s.them-s.us)+'. Win it':s.mode==='ranked'?'Score to add time':'Your ball first'
   if(s.play==='loose')return hoops?'Rebound! Get to it':'Loose ball! Get it'
   if(s.ball)return s.slip>0?s.message:hoops?'Steal it or crowd it':'Steer into the ball'

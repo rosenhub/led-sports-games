@@ -267,7 +267,7 @@ const nth=n=>n+(['th','st','nd','rd'][n]??'th')
 export const inningText=s=>nth(s.inning)+' inning'
 export function baseballPrompt(s){
   if(s.finish)return s.message
-  if(s.phase==='result')return s.mode==='versus'&&s.inningRuns>=MERCY?'Five runs. Switch':s.next==='side'?s.mode==='ranked'?s.inningRuns?'Next inning, faster':'No runs that inning':s.mode==='solo'?'Three outs':'Switch sides':s.next==='homer'?s.ball?'Shake it off':'Touch them all!':s.next==='pitch'?s.balls+' balls, '+s.strikes+' strikes':s.outs+(s.outs===1?' out':' outs')
+  if(s.phase==='result')return s.mode==='versus'&&s.inningRuns>=MERCY?'Five runs. Switch':s.next==='side'?s.mode==='ranked'?s.inningRuns?'Next inning, faster':'No runs that inning':s.mode==='solo'?'Three outs':'Switch sides':s.next==='homer'?s.ball?'Shake it off':'Touch them all!':s.next==='pitch'?s.balls+(s.balls===1?' ball, ':' balls, ')+s.strikes+(s.strikes===1?' strike':' strikes'):s.outs+(s.outs===1?' out':' outs')
   if(s.ball)return s.phase==='ready'?'Pick a pitch':s.phase==='pitch'?'Here it comes':s.stage==='toss'?'Throwing to '+['','first','second','third','home'][s.aim]:'Steer to the ball!'
   if(s.phase==='live')return !s.run?'Tap A to run!':off(s)?'Run! Run!':s.stage==='toss'?'Stay safe':'Safe. Stay or go?'
   if(s.phase==='pitch')return 'Swing at the plate'

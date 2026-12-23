@@ -7,22 +7,30 @@
 // Handheld hockey. Six skaters hold their spots and the puck does the moving.
 // The D-pad passes to the teammate in that direction, A shoots and B fakes. The
 // goalie slides after the puck, always a beat late. Shoot the moment a pass
-// arrives and he may not be there yet.
+// arrives and he may not be there yet. No two face-offs line up the same, and he
+// remembers your last few shots, so the same move twice in a row gets read.
 // Places are [depth, lane]. Depth 5 is the goal line, lanes 2 to 4 are the net.
 import {clamp,chance,roll,frame,rest,finish,verdict,again,heat} from '../../core/kit.js'
 import {between} from '../../core/court.js'
 export const DEPTH=5,WIDTH=7,PERIODS=3,PERIOD=45000,DRILL=60000
 export const spots=[[1,1],[1,3],[1,5],[3,1],[3,3],[3,5]]
-export const tune={pace:620,step:36,floor:190,reach:.34,cut:.4,wander:.24,slide:440,slideStep:24,slideFloor:130,react:180,quick:.62,window:420,bite:.8,rebound:.3,jump:60,lost:4000,
+export const tune={pace:620,step:36,floor:190,reach:.34,cut:.4,wander:.24,slide:400,slideStep:24,slideFloor:130,react:150,quick:.62,window:420,bite:.8,rebound:.3,jump:60,lost:4000,book:3,read:.92,dive:42,
   cpuPace:430,think:560,poke:.42,stun:650,far:.22}
 export function hockey(mode='solo',level=0){
   const down=mode==='solo'?(level<6?1:2):0
-  const s=frame(4,mode,level,{us:mode==='solo'?2:0,them:mode==='solo'?2+down:0,part:1,stage:0,goals:0,time:mode==='versus'?PERIOD:mode==='solo'?DRILL:60000})
+  const s=frame(4,mode,level,{us:mode==='solo'?2:0,them:mode==='solo'?2+down:0,part:1,stage:0,goals:0,book:[],time:mode==='versus'?PERIOD:mode==='solo'?DRILL:60000})
   return line(s)
 }
 function line(s){
-  s.h=1;s.def=[[2,2],[2,4],[4,2],[4,4]];s.net=3;s.play='hold';s.air=null;s.loose=null;s.fresh=9e9;s.fakes=0;s.frozen=0;s.wait=700;s.slide=300;s.think=800;s.stun=0;s.phase='ready';s.t=0;s.cool=0
+  s.h=1;s.def=[[2,2],[2,4],[4,2],[4,4]];s.net=3;s.play='hold';s.air=null;s.loose=null;s.fresh=9e9;s.fakes=0;s.frozen=0;s.wait=700;s.slide=300;s.think=800;s.stun=0;s.phase='ready';s.t=0;s.cool=0;s.route=[]
   return s
+}
+// The puck drops. Ranked sets its seed after the game is made, so nothing may be
+// left to chance before the first press.
+function drop(s){
+  const two=()=>{const a=roll(s,WIDTH),b=(a+2+roll(s,WIDTH-3))%WIDTH;return [a,b]}
+  s.h=roll(s,3);s.net=aim(spots[s.h][1])
+  const [a,b]=two(),[c,d]=two();s.def=[[2,a],[2,b],[4,c],[4,d]]
 }
 const gap=(a,b)=>Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])
 const on=(s,c,l)=>s.def.findIndex(f=>f[0]===c&&f[1]===l)
@@ -33,7 +41,10 @@ const aim=l=>l<3?2:l>3?4:3
 const freshNow=s=>s.fresh<tune.window
 const lost=(s,message)=>{if(s.mode!=='versus')s.time=Math.max(0,s.time-tune.lost);const mine=!s.ball;rest(s,message,!mine,'over');return mine?'tackle':'first'}
 export const open=(s,a,b)=>!between(a,b).some(([c,l])=>c<DEPTH&&on(s,c,l)>=0)
-export const chanceNow=s=>s.play==='hold'&&s.net!==aim(puck(s)[1])&&open(s,puck(s),[DEPTH,aim(puck(s)[1])])
+// The last two moves before a shot are what he remembers.
+const move=s=>s.route&&s.route.slice(-2).join(' ')
+export const known=s=>!s.ball&&!!s.route&&s.book.includes(move(s))
+export const chanceNow=s=>s.play==='hold'&&!known(s)&&s.net!==aim(puck(s)[1])&&open(s,puck(s),[DEPTH,aim(puck(s)[1])])
 export function mate(s,id){
   const row=s.h>2?1:0,col=s.h%3
   const to={left:[row,col-1],right:[row,col+1],up:[row+1,col],down:[row-1,col]}[id]
@@ -45,7 +56,10 @@ function pass(s,to){
 }
 function shoot(s){
   const l=aim(puck(s)[1]),path=between(puck(s),[DEPTH,l]),hot=freshNow(s)
-  s.play='shot';s.air={path,to:l,t:0,dur:(hot?48:74)*path.length+(hot?20:90),from:puck(s),hot};s.slide=Math.max(s.slide,tune.react);s.fakes=0;return 'crack'
+  s.play='shot';s.air={path,to:l,t:0,dur:(hot?48:74)*path.length+(hot?20:90),from:puck(s),hot,read:known(s)&&chance(s)<tune.read};s.slide=s.air.read?0:Math.max(s.slide,tune.react);s.fakes=0
+  if(s.air.read)s.frozen=0
+  if(!s.ball&&s.route)s.book=[...s.book.filter(m=>m!==move(s)),move(s)].slice(-tune.book)
+  return 'crack'
 }
 function fake(s){
   // He falls for it less every time you try in a row.
@@ -69,9 +83,9 @@ function fly(s,dt){
   if(!s.ball&&s.mode==='ranked')s.points+=25
   if(chance(s)<tune.rebound){
     // It pops out to somebody in front.
-    const to=3+roll(s,3);s.h=to;s.play='hold';s.air=null;s.fresh=9e9;s.saved=700;s.cool=200;s.slide=tune.jump;return 'miss'
+    const to=3+roll(s,3);s.h=to;s.play='hold';s.air=null;s.route=null;s.fresh=9e9;s.saved=700;s.cool=200;s.slide=tune.jump;return 'miss'
   }
-  s.air=null;return lost(s,'Glove save!')
+  const read=s.air.read;s.air=null;return lost(s,read?'He knew that one!':'Glove save!')
 }
 // The checkers glide. They take the puck off a stick or cut off a pass.
 function check(s){
@@ -104,6 +118,7 @@ function mind(s,dt){
   // When the CPU attacks, this goalie is you.
   if(mine){s.slide=0;return}
   const to=s.play==='pass'?aim(spots[s.air.to][1]):s.play==='shot'?s.air.to:aim(puck(s)[1])
+  if(s.play==='shot'&&s.air.read){s.slide=tune.dive;s.net+=Math.sign(to-s.net);return}
   s.slide+=slideOf(s)*(s.play==='shot'?s.air.hot?1.2:.8:1);s.net+=Math.sign(to-s.net)
 }
 function cpu(s){
@@ -122,12 +137,12 @@ function after(s){
     s.part++;s.time=PERIOD;s.ball=s.part%2?0:1
   }else if(s.mode==='versus'&&s.next!=='time')s.ball=1-s.ball
   const wait=s.mode==='versus'&&!s.ball&&s.next==='time'
-  line(s);if(!wait)s.phase='play';s.next=null;return 'row'
+  line(s);drop(s);if(!wait)s.phase='play';s.next=null;return 'row'
 }
 export function hockeyInput(s,id){
   if(s.finish)return again(s,id,hockey)
   if(s.phase==='result')return id==='a'&&s.t>550?after(s):undefined
-  if(s.phase==='ready'){s.begun=true;s.phase='play';s.t=0;return 'snap'}
+  if(s.phase==='ready'){if(!s.begun)drop(s);s.begun=true;s.phase='play';s.t=0;return 'snap'}
   if(s.ball){
     if(id==='left'||id==='right'){
       if(s.cool>0||s.stun>0)return
@@ -144,8 +159,9 @@ export function hockeyInput(s,id){
   }
   if(s.play!=='hold'||s.cool>0)return
   if(id==='a')return shoot(s)
-  if(id==='b')return fake(s)
-  const to=mate(s,id);return to<0?undefined:pass(s,to)
+  if(id==='b'){s.route?.push('b');return fake(s)}
+  const to=mate(s,id);if(to<0)return
+  s.route?.push(id);return pass(s,to)
 }
 export function hockeyAdvance(s,dt){
   if(s.finish||s.phase==='ready')return
@@ -166,6 +182,7 @@ export function hockeyPrompt(s){
   if(!s.begun)return s.mode==='solo'?'Down by '+(s.them-s.us)+'. One minute':s.mode==='ranked'?'Goals add time':'Your puck first'
   if(s.saved>0)return s.ball?'Rebound! Watch it':'Rebound! Shoot again'
   if(s.ball)return 'Slide in front of it'
+  if(s.play==='hold'&&known(s))return 'He knows that. Mix it up'
   return chanceNow(s)?freshNow(s)?'One-timer! Shoot':'Open net! Shoot':'Pass to move him'
 }
 export {freshNow}
